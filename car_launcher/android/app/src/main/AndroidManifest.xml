@@ -21,6 +21,7 @@
         <package android:name="ru.yandex.music" />
         <package android:name="ru.yandex.yandexnavi" />
         <package android:name="ru.yandex.yandexmaps" />
+        <package android:name="com.google.android.youtube" />
         <intent>
             <action android:name="android.intent.action.DIAL" />
         </intent>

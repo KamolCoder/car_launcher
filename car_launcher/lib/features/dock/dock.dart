@@ -38,11 +38,13 @@ class Dock extends StatelessWidget {
   Widget build(BuildContext context) {
     final navigator = _DockItem(Icons.navigation_rounded, 'Навигатор', () => _openNavigator(context));
     final settings = _DockItem(Icons.settings_rounded, 'Настройки', onSettings);
+    final youtube = _DockItem(Icons.smart_display_rounded, 'YouTube',
+        () => _launch(context, AppConfig.youtube, 'YouTube'));
 
     final items = dashboard
         ? <_DockItem>[
             navigator,
-            _DockItem(Icons.phone_rounded, 'Телефон', NativeBridge.openDialer),
+            youtube,
             _DockItem(Icons.fullscreen_rounded, 'Полный экран', NativeBridge.exitSplit),
             settings,
           ]
@@ -52,7 +54,7 @@ class Dock extends StatelessWidget {
           () => _launch(context, AppConfig.yandexMaps, 'Яндекс Карты')),
       _DockItem(Icons.music_note_rounded, 'Музыка',
           () => _launch(context, AppConfig.yandexMusic, 'Яндекс Музыка')),
-      _DockItem(Icons.phone_rounded, 'Телефон', NativeBridge.openDialer),
+      youtube,
       settings,
     ];
 
