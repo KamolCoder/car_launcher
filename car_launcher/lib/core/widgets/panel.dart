@@ -5,6 +5,8 @@ import '../theme.dart';
 class Panel extends StatelessWidget {
   const Panel({super.key, required this.child, this.padding = const EdgeInsets.all(24)});
 
+  static const radius = 32.0;
+
   final Widget child;
   final EdgeInsets padding;
 
@@ -14,7 +16,7 @@ class Panel extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(28),
+        borderRadius: BorderRadius.circular(radius),
       ),
       child: child,
     );

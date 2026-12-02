@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,11 +22,31 @@ class MusicPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final media = ref.watch(mediaStateProvider);
-    return Panel(
-      child: media.when(
-        data: (state) => _MusicContent(state: state, compact: compact),
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Ошибка плеера: $e')),
+    final art = media.when(data: (s) => s.art, loading: () => null, error: (_, __) => null);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(Panel.radius),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(color: AppColors.surface),
+          // Blurred album art as the card background
+          if (art != null) ...[
+            ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60, tileMode: TileMode.decal),
+              child: Image.memory(art, fit: BoxFit.cover, gaplessPlayback: true),
+            ),
+            const ColoredBox(color: Color(0x99000000)),
+          ],
+          Padding(
+            padding: EdgeInsets.all(compact ? 20 : 28),
+            child: media.when(
+              data: (state) => _MusicContent(state: state, compact: compact),
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (e, _) => Center(child: Text('Ошибка плеера: $e')),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -95,18 +116,18 @@ class _MusicContent extends StatelessWidget {
           children: [
             RoundButton(
               icon: Icons.skip_previous_rounded,
-              size: compact ? 80 : 96,
+              size: compact ? 76 : 92,
               onTap: NativeBridge.previous,
             ),
             RoundButton(
               icon: state.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              size: compact ? 104 : 128,
+              size: compact ? 96 : 116,
               filled: true,
               onTap: _onPlayPause,
             ),
             RoundButton(
               icon: Icons.skip_next_rounded,
-              size: compact ? 80 : 96,
+              size: compact ? 76 : 92,
               onTap: NativeBridge.next,
             ),
           ],
@@ -126,7 +147,7 @@ class _AlbumArt extends StatelessWidget {
     return AspectRatio(
       aspectRatio: 1,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(24),
         child: art != null
             ? Image.memory(art!, fit: BoxFit.cover, gaplessPlayback: true)
             : const ColoredBox(
@@ -159,20 +180,25 @@ class _TrackInfo extends StatelessWidget {
           title,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: compact ? 30 : 40, fontWeight: FontWeight.w700, height: 1.15),
+          style: TextStyle(
+            fontSize: compact ? 28 : 36,
+            fontWeight: FontWeight.w600,
+            height: 1.15,
+            color: AppColors.textPrimary,
+          ),
         ),
         const SizedBox(height: 12),
         Text(
           subtitle,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: compact ? 22 : 28, color: AppColors.textSecondary),
+          style: TextStyle(fontSize: compact ? 20 : 24, color: AppColors.textPrimary.withValues(alpha: 0.65)),
         ),
         if (state.hasSession) ...[
           const SizedBox(height: 16),
           Text(
-            AppConfig.appName(state.packageName),
-            style: const TextStyle(fontSize: 18, color: AppColors.accent),
+            AppConfig.appName(state.packageName).toUpperCase(),
+            style: AppText.label.copyWith(fontSize: 13, color: AppColors.accent),
           ),
         ],
       ],

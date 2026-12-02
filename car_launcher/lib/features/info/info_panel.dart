@@ -8,42 +8,41 @@ import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/panel.dart';
 
-const _tabular = [FontFeature.tabularFigures()];
+const _tabular = AppText.tabular;
 
-class InfoPanel extends StatelessWidget {
-  const InfoPanel({super.key, this.horizontal = false});
+/// Top bar: big thin time on the left, date + ignition/battery on the right.
+class ClockHeader extends StatelessWidget {
+  const ClockHeader({super.key, this.compact = false});
 
-  /// Split screen: clock and speed side by side instead of stacked.
-  final bool horizontal;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    const clock = Expanded(child: Panel(child: ClockWidget()));
-    const speed = Expanded(
-      child: Panel(
-        child: Stack(
-          children: [
-            Center(child: SpeedWidget()),
-            Positioned(top: 0, right: 0, child: StatusIndicators()),
-          ],
-        ),
+    return SizedBox(
+      height: compact ? 72 : 96,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(child: ClockWidget(compact: compact)),
+          const StatusIndicators(),
+        ],
       ),
     );
-
-    return horizontal
-        ? const Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [clock, SizedBox(width: 16), speed],
-          )
-        : const Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [clock, SizedBox(height: 20), speed],
-          );
   }
 }
 
+/// Big speed number for the home page (OBD if connected, GPS otherwise).
+class SpeedPanel extends StatelessWidget {
+  const SpeedPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Panel(child: Center(child: SpeedWidget()));
+}
+
 class ClockWidget extends StatefulWidget {
-  const ClockWidget({super.key});
+  const ClockWidget({super.key, this.compact = false});
+
+  final bool compact;
 
   @override
   State<ClockWidget> createState() => _ClockWidgetState();
@@ -85,18 +84,22 @@ class _ClockWidgetState extends State<ClockWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = widget.compact;
     return FittedBox(
       fit: BoxFit.scaleDown,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
           Text(
             '${_two(_now.hour)}:${_two(_now.minute)}',
-            style: const TextStyle(fontSize: 104, fontWeight: FontWeight.w700, fontFeatures: _tabular),
+            style: AppText.display.copyWith(fontSize: compact ? 72 : 96),
           ),
+          SizedBox(width: compact ? 16 : 24),
           Text(
             '${_weekdays[_now.weekday - 1]}, ${_now.day} ${_months[_now.month - 1]}',
-            style: const TextStyle(fontSize: 26, color: AppColors.textSecondary),
+            style: TextStyle(fontSize: compact ? 20 : 24, color: AppColors.textSecondary),
           ),
         ],
       ),
@@ -109,11 +112,17 @@ class SpeedWidget extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final text = ref.watch(speedProvider).when(
-          data: (kmh) => kmh == null ? '—' : kmh.round().toString(),
-          loading: () => '—',
-          error: (_, __) => '—',
+    final obdSpeed = ref.watch(obdStateProvider).when(
+          data: (s) => s.connected ? s.values['speed'] : null,
+          loading: () => null,
+          error: (_, __) => null,
         );
+    final gpsSpeed = ref.watch(speedProvider).when(
+          data: (kmh) => kmh,
+          loading: () => null,
+          error: (_, __) => null,
+        );
+    final kmh = obdSpeed ?? gpsSpeed;
 
     return FittedBox(
       fit: BoxFit.scaleDown,
@@ -121,11 +130,11 @@ class SpeedWidget extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            text,
-            style: const TextStyle(fontSize: 120, fontWeight: FontWeight.w700, height: 1, fontFeatures: _tabular),
+            kmh == null ? '—' : kmh.round().toString(),
+            style: AppText.display.copyWith(fontSize: 120, letterSpacing: -4),
           ),
           const SizedBox(height: 8),
-          const Text('км/ч', style: TextStyle(fontSize: 28, color: AppColors.textSecondary)),
+          Text('КМ/Ч', style: AppText.label.copyWith(fontSize: 18)),
         ],
       ),
     );

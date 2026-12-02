@@ -5,10 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
+import '../../core/widgets/panel.dart';
 import '../dock/dock.dart';
 import '../info/info_panel.dart';
 import '../music/music_panel.dart';
+import '../obd/obd_dashboard.dart';
 import '../setup/setup_screen.dart';
+import '../weather/weather.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -22,6 +25,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   static const _compactWidth = 900.0;
 
   bool _setupOk = true;
+  final _pages = PageController();
+  int _page = 0;
 
   @override
   void initState() {
@@ -33,6 +38,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _pages.dispose();
     super.dispose();
   }
 
@@ -82,8 +88,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       _SetupBanner(onTap: _openSetup),
                       const SizedBox(height: 16),
                     ],
-                    Expanded(child: compact ? _compactBody(gap) : _wideBody(gap)),
-                    SizedBox(height: gap),
+                    // Swipe left: home -> OBD dashboard
+                    Expanded(
+                      child: PageView(
+                        controller: _pages,
+                        onPageChanged: (i) => setState(() => _page = i),
+                        children: [
+                          compact ? _compactHome(gap) : _wideHome(gap),
+                          ObdDashboard(compact: compact),
+                        ],
+                      ),
+                    ),
+                    _PageDots(
+                      count: 2,
+                      current: _page,
+                      onTap: (i) => _pages.animateToPage(
+                        i,
+                        duration: const Duration(milliseconds: 350),
+                        curve: Curves.easeOutCubic,
+                      ),
+                    ),
                     Dock(onSettings: _openSetup, compact: compact, dashboard: dashboard),
                   ],
                 ),
@@ -95,25 +119,94 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     );
   }
 
-  /// Full screen: music left, clock + speed right.
-  Widget _wideBody(double gap) => Row(
+  /// Full screen: clock + music on the left, weather + speed on the right.
+  Widget _wideHome(double gap) => Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Expanded(flex: 3, child: MusicPanel()),
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const ClockHeader(),
+                SizedBox(height: gap),
+                const Expanded(child: MusicPanel()),
+              ],
+            ),
+          ),
           SizedBox(width: gap),
-          const Expanded(flex: 2, child: InfoPanel()),
+          Expanded(
+            flex: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Expanded(flex: 3, child: Panel(child: WeatherPanel())),
+                SizedBox(height: gap),
+                const Expanded(flex: 2, child: SpeedPanel()),
+              ],
+            ),
+          ),
         ],
       );
 
-  /// Split screen: music on top, clock + speed in one row below.
-  Widget _compactBody(double gap) => Column(
+  /// Split screen: clock on top, music, then weather + speed in one row.
+  Widget _compactHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const ClockHeader(compact: true),
+          SizedBox(height: gap),
           const Expanded(flex: 3, child: MusicPanel(compact: true)),
           SizedBox(height: gap),
-          const Expanded(flex: 2, child: InfoPanel(horizontal: true)),
+          Expanded(
+            flex: 2,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Expanded(flex: 3, child: Panel(child: WeatherPanel(compact: true))),
+                SizedBox(width: gap),
+                const Expanded(flex: 2, child: SpeedPanel()),
+              ],
+            ),
+          ),
         ],
       );
+}
+
+class _PageDots extends StatelessWidget {
+  const _PageDots({required this.count, required this.current, required this.onTap});
+
+  final int count;
+  final int current;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 36,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          for (var i = 0; i < count; i++)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => onTap(i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  width: i == current ? 28 : 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: i == current ? AppColors.textPrimary : AppColors.textTertiary,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _SetupBanner extends StatelessWidget {
