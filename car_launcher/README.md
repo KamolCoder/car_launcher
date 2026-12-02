@@ -46,3 +46,18 @@ compact layout; «Полный экран» returns to the home launcher.
 - Charger connected for 1.5 s → ignition ON → launcher to front (wakes screen) → Yandex Music play.
 - Charger gone for 8 s → ignition OFF → pause, screen allowed to sleep (system timeout).
   8 s debounce ignores the power drop while cranking the starter.
+
+## OBD (ELM327 mini)
+
+Bluetooth Classic SPP adapter, `ObdManager.kt`.
+
+1. Pair the adapter in Android Bluetooth settings (PIN 1234 or 0000).
+2. Settings → «OBD-адаптер» → allow Bluetooth → «Выбрать» → pick the adapter.
+3. Car ignition ON → «Подключить» (manual test) — the screen shows ELM version, protocol,
+   the list of PIDs the ECU supports and live values.
+
+- Connects automatically on ignition ON, disconnects on ignition OFF; reconnects with backoff 2→30 s.
+- Init: `ATZ ATE0 ATL0 ATS0 ATH0 ATAT1 ATSP0`, then `0100/0120/0140…` bitmasks. The detected protocol
+  (`ATDPN`) is saved and used directly next time (`ATSPn`), with fallback to auto.
+- Polling: every cycle reads fast PIDs (0C rpm, 0D speed, 0B MAP, 10 MAF — if supported) + one slow item
+  (11, 04, 05, 0F, 0E, 2F, `ATRV` battery voltage).

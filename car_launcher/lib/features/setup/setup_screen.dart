@@ -6,6 +6,7 @@ import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/panel.dart';
+import '../obd/obd_screen.dart';
 
 class SetupScreen extends ConsumerStatefulWidget {
   const SetupScreen({super.key});
@@ -125,6 +126,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                   ok: s.battery,
                   onFix: NativeBridge.openAppSettings,
                 ),
+                const _ObdTile(),
                 const SizedBox(height: 12),
                 const Panel(
                   child: Text(
@@ -136,6 +138,50 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                 ),
               ],
             ),
+    );
+  }
+}
+
+class _ObdTile extends ConsumerWidget {
+  const _ObdTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(obdStateProvider).when(
+          data: (v) => v,
+          loading: () => ObdState.unknown,
+          error: (_, __) => ObdState.unknown,
+        );
+    final details = [s.deviceName ?? 'ELM327 по Bluetooth', obdStatusText(s)].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
+        padding: const EdgeInsets.all(20),
+        child: Row(
+          children: [
+            Icon(Icons.directions_car_rounded, color: obdStatusColor(s), size: 40),
+            const SizedBox(width: 20),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('OBD-адаптер', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Text(details, style: const TextStyle(fontSize: 18, color: AppColors.textSecondary)),
+                ],
+              ),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ObdScreen()),
+              ),
+              style: FilledButton.styleFrom(minimumSize: const Size(180, 64)),
+              child: const Text('Открыть', style: TextStyle(fontSize: 22)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

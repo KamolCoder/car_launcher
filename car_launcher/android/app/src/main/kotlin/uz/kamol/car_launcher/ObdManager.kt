@@ -1,0 +1,477 @@
+package uz.kamol.car_launcher
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
+
+/**
+ * ELM327 (Bluetooth Classic SPP) client.
+ * Connects while ignition is ON (or after a manual "connect"), scans supported mode 01 PIDs, polls them
+ * round-robin: every cycle reads all fast PIDs + one slow item.
+ * Listeners are called on the worker thread.
+ */
+object ObdManager {
+
+    private const val TAG = "ObdManager"
+    private const val PREFS = "obd"
+    private const val KEY_ADDRESS = "address"
+    private const val KEY_NAME = "name"
+    private const val KEY_PROTOCOL = "protocol"
+
+    private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+
+    private const val CMD_TIMEOUT_MS = 2_000L
+    private const val RESET_TIMEOUT_MS = 5_000L
+
+    /** First 0100 with ATSP0: the ELM tries every protocol, can take ~10 s. */
+    private const val SEARCH_TIMEOUT_MS = 15_000L
+    private const val MIN_BACKOFF_MS = 2_000L
+    private const val MAX_BACKOFF_MS = 30_000L
+    private const val MAX_TIMEOUTS_IN_ROW = 3
+
+    enum class Status { IDLE, NO_PERMISSION, NO_DEVICE, CONNECTING, INITIALIZING, CONNECTED, ERROR }
+
+    private class Pid(val pid: Int, val key: String, val fast: Boolean, val decode: (IntArray) -> Double?)
+
+    private fun a(d: IntArray) = d.getOrNull(0)
+    private fun ab(d: IntArray) = if (d.size >= 2) d[0] * 256 + d[1] else null
+
+    /** Standard SAE J1979 formulas. */
+    private val PIDS = listOf(
+        Pid(0x0C, "rpm", true) { d -> ab(d)?.let { it / 4.0 } },
+        Pid(0x0D, "speed", true) { d -> a(d)?.toDouble() },
+        Pid(0x0B, "map", true) { d -> a(d)?.toDouble() },                     // kPa
+        Pid(0x10, "maf", true) { d -> ab(d)?.let { it / 100.0 } },           // g/s
+        Pid(0x11, "throttle", false) { d -> a(d)?.let { it * 100.0 / 255 } }, // %
+        Pid(0x04, "load", false) { d -> a(d)?.let { it * 100.0 / 255 } },     // %
+        Pid(0x05, "coolant", false) { d -> a(d)?.let { it - 40.0 } },         // °C
+        Pid(0x0F, "iat", false) { d -> a(d)?.let { it - 40.0 } },             // °C
+        Pid(0x0E, "timing", false) { d -> a(d)?.let { it / 2.0 - 64 } },      // ° before TDC
+        Pid(0x2F, "fuel", false) { d -> a(d)?.let { it * 100.0 / 255 } },     // %
+    )
+
+    /** ECU did not answer at all (wrong protocol / ignition off). */
+    private class EcuException(message: String) : IOException(message)
+
+    private class ElmTimeout(cmd: String) : IOException("Нет ответа на $cmd")
+
+    // --- state (guarded by this) ---
+    private var appContext: Context? = null
+    private var status = Status.IDLE
+    private var error: String? = null
+    private var elmVersion: String? = null
+    private var protocol: String? = null
+    private var supportedPids: List<Int> = emptyList()
+    private val values = HashMap<String, Double>()
+
+    /** User pressed "connect": stay connected even with ignition OFF, until ignition goes OFF or disconnect. */
+    private var manual = false
+
+    /** Incremented on every start/stop so an old worker notices it is obsolete. */
+    @Volatile
+    private var generation = 0
+    private var worker: Thread? = null
+
+    @Volatile
+    private var socket: BluetoothSocket? = null
+
+    private val listeners = mutableSetOf<(Map<String, Any?>) -> Unit>()
+
+    // ---------------------------------------------------------------- public API
+
+    fun init(context: Context) {
+        synchronized(this) {
+            if (appContext != null) return
+            appContext = context.applicationContext
+        }
+        // Outside our lock: CarState calls listeners under its own lock (avoids lock-order inversion)
+        CarState.addListener { on ->
+            if (on) {
+                start()
+            } else {
+                synchronized(this) { manual = false }
+                stop()
+            }
+        }
+        if (CarState.ignitionOn) start()
+    }
+
+    @Synchronized
+    fun addListener(listener: (Map<String, Any?>) -> Unit) {
+        listeners.add(listener)
+    }
+
+    @Synchronized
+    fun removeListener(listener: (Map<String, Any?>) -> Unit) {
+        listeners.remove(listener)
+    }
+
+    /** Called on activity resume: permission may have just been granted. */
+    fun refresh() {
+        val shouldRun = synchronized(this) { (CarState.ignitionOn || manual) && worker == null }
+        if (shouldRun) start() else publish()
+    }
+
+    fun connectNow() {
+        synchronized(this) { manual = true }
+        stop(publish = false)
+        start()
+    }
+
+    fun disconnect() {
+        synchronized(this) { manual = false }
+        stop()
+    }
+
+    @SuppressLint("MissingPermission")
+    fun pairedDevices(): List<Map<String, String>> {
+        val ctx = appContext ?: return emptyList()
+        if (!hasPermission(ctx)) return emptyList()
+        val adapter = adapter(ctx) ?: return emptyList()
+        return try {
+            adapter.bondedDevices.orEmpty().map { mapOf("name" to (it.name ?: it.address), "address" to it.address) }
+        } catch (e: SecurityException) {
+            emptyList()
+        }
+    }
+
+    fun selectDevice(address: String, name: String) {
+        val ctx = appContext ?: return
+        prefs(ctx).edit()
+            .putString(KEY_ADDRESS, address)
+            .putString(KEY_NAME, name)
+            .remove(KEY_PROTOCOL) // new adapter / car -> detect again
+            .apply()
+        val restart = synchronized(this) { worker != null || CarState.ignitionOn || manual }
+        stop(publish = false)
+        if (restart) start() else publish()
+    }
+
+    fun hasPermission(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    @Synchronized
+    fun snapshot(): Map<String, Any?> {
+        val ctx = appContext
+        val p = ctx?.let { prefs(it) }
+        return mapOf(
+            "status" to status.name.lowercase(),
+            "error" to error,
+            "deviceName" to p?.getString(KEY_NAME, null),
+            "deviceAddress" to p?.getString(KEY_ADDRESS, null),
+            "elmVersion" to elmVersion,
+            "protocol" to protocol,
+            "supportedPids" to ArrayList(supportedPids),
+            "values" to HashMap(values),
+            "hasPermission" to (ctx?.let { hasPermission(it) } ?: false),
+        )
+    }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    private fun start() {
+        val ctx = appContext ?: return
+        synchronized(this) {
+            if (worker != null) return
+            when {
+                !hasPermission(ctx) -> setStatus(Status.NO_PERMISSION, null)
+                prefs(ctx).getString(KEY_ADDRESS, null) == null -> setStatus(Status.NO_DEVICE, null)
+                else -> {
+                    val gen = ++generation
+                    setStatus(Status.CONNECTING, null)
+                    worker = Thread({ runLoop(gen) }, "obd-worker").apply {
+                        isDaemon = true
+                        start()
+                    }
+                }
+            }
+        }
+        publish()
+    }
+
+    private fun stop(publish: Boolean = true) {
+        synchronized(this) {
+            generation++
+            worker?.interrupt()
+            worker = null
+            clearSession()
+            status = Status.IDLE
+            error = null
+        }
+        closeSocket() // unblocks connect()/read() in the old worker
+        if (publish) publish()
+    }
+
+    private fun isActive(gen: Int) = generation == gen
+
+    private fun runLoop(gen: Int) {
+        var backoff = MIN_BACKOFF_MS
+        while (isActive(gen)) {
+            try {
+                session(gen)
+            } catch (e: Exception) {
+                if (!isActive(gen)) break
+                Log.w(TAG, "OBD session failed", e)
+                synchronized(this) {
+                    clearSession()
+                    setStatus(Status.ERROR, e.message ?: e.javaClass.simpleName)
+                }
+                publish()
+            } finally {
+                closeSocket()
+            }
+            if (!isActive(gen)) break
+            try {
+                Thread.sleep(backoff)
+            } catch (e: InterruptedException) {
+                break
+            }
+            backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+        }
+    }
+
+    // ---------------------------------------------------------------- session
+
+    private fun session(gen: Int) {
+        val ctx = appContext ?: throw IOException("Нет контекста")
+        val prefs = prefs(ctx)
+        val address = prefs.getString(KEY_ADDRESS, null) ?: throw IOException("Адаптер не выбран")
+
+        synchronized(this) { setStatus(Status.CONNECTING, null) }
+        publish()
+        val s = openSocket(ctx, address)
+        if (!isActive(gen)) return
+        val elm = Elm(s.inputStream, s.outputStream)
+
+        synchronized(this) { setStatus(Status.INITIALIZING, null) }
+        publish()
+        val version = lines(elm.send("ATZ", RESET_TIMEOUT_MS)).firstOrNull { it.contains("ELM") }
+        for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1")) elm.send(cmd)
+
+        val savedProtocol = prefs.getString(KEY_PROTOCOL, null)
+        var supported = try {
+            elm.send("ATSP${savedProtocol ?: "0"}")
+            scanSupported(elm)
+        } catch (e: EcuException) {
+            if (savedProtocol == null) throw e
+            emptyList()
+        }
+        if (supported.isEmpty() && savedProtocol != null) {
+            elm.send("ATSP0")
+            supported = scanSupported(elm)
+        }
+        if (supported.isEmpty()) throw EcuException("ЭБУ не ответил на 0100. Зажигание включено?")
+
+        // "A6" = auto-detected protocol 6 -> remember "6", next time ATSP6 directly
+        val number = elm.send("ATDPN").trim().removePrefix("A").take(1)
+        if (number.isNotEmpty() && number != "0") prefs.edit().putString(KEY_PROTOCOL, number).apply()
+        val description = lines(elm.send("ATDP")).firstOrNull()?.removePrefix("AUTO, ")
+
+        synchronized(this) {
+            elmVersion = version
+            protocol = description
+            supportedPids = supported
+            setStatus(Status.CONNECTED, null)
+        }
+        publish()
+        Log.i(TAG, "Connected: $version, $description, PIDs=${supported.joinToString { "%02X".format(it) }}")
+
+        poll(gen, elm, supported)
+    }
+
+    private fun poll(gen: Int, elm: Elm, supported: List<Int>) {
+        val fast = PIDS.filter { it.fast && it.pid in supported }
+        // null = ATRV (battery voltage measured by the adapter on OBD pin 16)
+        val slow: List<Pid?> = PIDS.filter { !it.fast && it.pid in supported } + listOf(null)
+        var slowIndex = 0
+        var timeoutsInRow = 0
+
+        while (isActive(gen)) {
+            val cycle = fast + slow[slowIndex]
+            slowIndex = (slowIndex + 1) % slow.size
+            val update = HashMap<String, Double>()
+            for (pid in cycle) {
+                if (!isActive(gen)) return
+                try {
+                    if (pid == null) {
+                        readVoltage(elm)?.let { update["voltage"] = it }
+                    } else {
+                        query01(elm, pid.pid)?.let(pid.decode)?.let { update[pid.key] = it }
+                    }
+                    timeoutsInRow = 0
+                } catch (e: ElmTimeout) {
+                    if (++timeoutsInRow >= MAX_TIMEOUTS_IN_ROW) throw e
+                }
+            }
+            if (update.isNotEmpty()) {
+                synchronized(this) { values.putAll(update) }
+                publish()
+            }
+            if (fast.isEmpty()) Thread.sleep(200)
+        }
+    }
+
+    // ---------------------------------------------------------------- ELM protocol
+
+    /** Reads 0100, 0120, 0140... bitmasks while "next range supported" bit is set. */
+    private fun scanSupported(elm: Elm): List<Int> {
+        val result = mutableListOf<Int>()
+        var base = 0
+        while (base <= 0xC0) {
+            val data = query01(elm, base, if (base == 0) SEARCH_TIMEOUT_MS else CMD_TIMEOUT_MS) ?: break
+            if (data.size < 4) break
+            val mask = (data[0].toLong() shl 24) or (data[1].toLong() shl 16) or
+                (data[2].toLong() shl 8) or data[3].toLong()
+            for (i in 0 until 32) {
+                if (mask and (1L shl (31 - i)) != 0L) result.add(base + i + 1)
+            }
+            if (base + 0x20 !in result) break
+            base += 0x20
+        }
+        return result
+    }
+
+    /** Returns data bytes after "41 PID", or null for NO DATA / unsupported. */
+    private fun query01(elm: Elm, pid: Int, timeoutMs: Long = CMD_TIMEOUT_MS): IntArray? {
+        val raw = elm.send("01%02X".format(pid), timeoutMs)
+        val prefix = "41%02X".format(pid)
+        for (line in lines(raw)) {
+            val hex = line.replace(" ", "").uppercase()
+            if (!hex.startsWith(prefix)) continue
+            val data = HEX_PREFIX.find(hex.substring(prefix.length))?.value ?: continue
+            val n = data.length / 2
+            if (n == 0) continue
+            return IntArray(n) { data.substring(it * 2, it * 2 + 2).toInt(16) }
+        }
+        val upper = raw.uppercase()
+        if (ECU_ERRORS.any { upper.contains(it) }) throw EcuException("ЭБУ: ${lines(raw).joinToString(" ")}")
+        return null
+    }
+
+    private fun readVoltage(elm: Elm): Double? =
+        lines(elm.send("ATRV")).firstOrNull()?.removeSuffix("V")?.trim()?.toDoubleOrNull()
+
+    private val HEX_PREFIX = Regex("^[0-9A-F]+")
+    private val ECU_ERRORS = listOf("UNABLE TO CONNECT", "CAN ERROR", "BUS ERROR", "BUS INIT: ...ERROR", "FB ERROR")
+
+    private fun lines(raw: String): List<String> = raw.split('\r', '\n')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("SEARCHING") && !it.startsWith("BUS INIT") }
+
+    private class Elm(private val input: InputStream, private val output: OutputStream) {
+        /** Sends a command and reads until the '>' prompt. */
+        fun send(cmd: String, timeoutMs: Long = CMD_TIMEOUT_MS): String {
+            while (input.available() > 0) input.read() // drop stale bytes from a previous timeout
+            output.write("$cmd\r".toByteArray(Charsets.US_ASCII))
+            output.flush()
+            val sb = StringBuilder()
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (true) {
+                if (input.available() > 0) {
+                    val b = input.read()
+                    if (b < 0) throw IOException("Соединение закрыто")
+                    val c = b.toChar()
+                    if (c == '>') break
+                    if (c != '\u0000') sb.append(c)
+                } else {
+                    if (System.currentTimeMillis() > deadline) throw ElmTimeout(cmd)
+                    Thread.sleep(5)
+                }
+            }
+            return sb.toString()
+        }
+    }
+
+    // ---------------------------------------------------------------- bluetooth
+
+    @SuppressLint("MissingPermission")
+    private fun openSocket(context: Context, address: String): BluetoothSocket {
+        if (!hasPermission(context)) throw IOException("Нет разрешения Bluetooth")
+        val adapter = adapter(context) ?: throw IOException("Bluetooth недоступен")
+        if (!adapter.isEnabled) throw IOException("Bluetooth выключен")
+        val device: BluetoothDevice = adapter.getRemoteDevice(address)
+        try {
+            adapter.cancelDiscovery() // needs BLUETOOTH_SCAN on Android 12+, not critical
+        } catch (e: SecurityException) {
+            // ignore
+        }
+
+        // Clones differ: secure SPP, insecure SPP, raw RFCOMM channel 1
+        val factories = listOf<() -> BluetoothSocket>(
+            { device.createRfcommSocketToServiceRecord(SPP_UUID) },
+            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
+            {
+                device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                    .invoke(device, 1) as BluetoothSocket
+            },
+        )
+        var last: Exception? = null
+        for (factory in factories) {
+            val s = try {
+                factory()
+            } catch (e: Exception) {
+                last = e
+                continue
+            }
+            socket = s
+            try {
+                s.connect()
+                return s
+            } catch (e: IOException) {
+                last = e
+                closeSocket()
+            }
+        }
+        throw IOException("Адаптер недоступен: ${last?.message ?: "?"}", last)
+    }
+
+    private fun closeSocket() {
+        val s = socket ?: return
+        socket = null
+        try {
+            s.close()
+        } catch (e: IOException) {
+            // ignore
+        }
+    }
+
+    private fun adapter(context: Context): BluetoothAdapter? =
+        context.getSystemService(BluetoothManager::class.java)?.adapter
+
+    private fun prefs(context: Context): SharedPreferences =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    // ---------------------------------------------------------------- helpers
+
+    /** Caller holds the lock. */
+    private fun setStatus(newStatus: Status, newError: String?) {
+        status = newStatus
+        error = newError
+    }
+
+    /** Caller holds the lock. */
+    private fun clearSession() {
+        elmVersion = null
+        protocol = null
+        supportedPids = emptyList()
+        values.clear()
+    }
+
+    private fun publish() {
+        val (state, targets) = synchronized(this) { snapshot() to listeners.toList() }
+        targets.forEach { it(state) }
+    }
+}

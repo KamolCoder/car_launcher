@@ -76,6 +76,7 @@ class CarModeService : Service() {
         super.onCreate()
         startInForeground()
         MediaHub.init(this)
+        ObdManager.init(this) // before CarState.update: follows ignition via CarState listener
         registerPowerReceiver()
         // Silent sync: no autoplay just because the app was (re)started
         CarState.update(isCharging())
