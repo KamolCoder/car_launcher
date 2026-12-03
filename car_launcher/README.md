@@ -66,3 +66,19 @@ Bluetooth Classic SPP adapter, `ObdManager.kt`.
   (`ATDPN`) is saved and used directly next time (`ATSPn`), with fallback to auto.
 - Polling: every cycle reads fast PIDs (0C rpm, 0D speed, 0B MAP, 10 MAF — if supported) + one slow item
   (11, 04, 05, 0F, 0E, 2F, `ATRV` battery voltage).
+
+## Logbook (`TripRecorder.kt`, SQLite `car.db`)
+
+Runs in the background service together with OBD, so nothing is lost while the screen is off.
+
+- Distance: trapezoid integration of OBD speed, `km += (v1 + v2) / 2 · Δt(h) · tireFactor`
+  (tireFactor = 572.6 / 578.2 for 155/70 R14, 1 for stock 155/80 R13). Gaps > 5 s are skipped.
+- Gap fill: PID 31 (km since DTC clear) at connect minus the last stored value = km driven without the app.
+- Fuel: `CarSpec.fuelRate` (MAF, or MAP speed-density with VE), `liters += L/h · Δt(h)`.
+- Trip = ignition cycle (< 0.1 km dropped). Daily totals flushed every 30 s.
+- Refuels: real L/100 km between full tanks vs computed; VE suggestion `VE · real / computed`;
+  fuel left = 35 L − computed since last full + partial fills; range = left / (L per km since full).
+- Service: owner's manual intervals (oil 7 500 km / 6 months for severe conditions), editable.
+- 0-100 / 0-60: auto, start at standstill, crossing times interpolated between speed samples.
+- Gear (5MT): `i = rpm · C · 0.06 / (v · 3.905)`, closest of 3.539 / 1.864 / 1.242 / 0.974 / 0.781 within 10 %.
+- Overspeed: red edge glow above limit + tolerance (city 70 / highway 100, +5 by default).
