@@ -5,13 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
+import '../../core/widgets/app_background.dart';
 import '../../core/widgets/panel.dart';
+import '../car/car_alert.dart';
 import '../dock/dock.dart';
-import '../info/info_panel.dart';
 import '../music/music_panel.dart';
 import '../obd/obd_dashboard.dart';
 import '../setup/setup_screen.dart';
 import '../weather/weather.dart';
+import 'home_cards.dart';
+import 'status_bar.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -63,6 +66,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     await _checkSetup();
   }
 
+  void _goToPage(int page) => _pages.animateToPage(
+        page,
+        duration: const Duration(milliseconds: 450),
+        curve: Curves.easeOutCubic,
+      );
+
   @override
   Widget build(BuildContext context) {
     final dashboard = ref.watch(isDashboardProvider).when(
@@ -70,90 +79,111 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           loading: () => false,
           error: (_, __) => false,
         );
+    final obd = ref.watch(obdStateProvider).when(
+          data: (v) => v,
+          loading: () => ObdState.unknown,
+          error: (_, __) => ObdState.unknown,
+        );
 
     // Launcher: back button must not close it
     return PopScope(
       canPop: false,
       child: Scaffold(
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final compact = constraints.maxWidth < _compactWidth;
-              final gap = compact ? 16.0 : 20.0;
-              return Padding(
-                padding: EdgeInsets.all(gap),
-                child: Column(
-                  children: [
-                    if (!_setupOk) ...[
-                      _SetupBanner(onTap: _openSetup),
-                      const SizedBox(height: 16),
+        body: AppBackground(
+          glowColor: alertColor(carAlert(obd)),
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final compact = constraints.maxWidth < _compactWidth;
+                final gap = compact ? 14.0 : 20.0;
+                return Padding(
+                  padding: EdgeInsets.all(gap),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SideDock(page: _page, onPage: _goToPage, onSettings: _openSetup, dashboard: dashboard),
+                      SizedBox(width: gap),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (!_setupOk) ...[
+                              _SetupBanner(onTap: _openSetup),
+                              SizedBox(height: gap),
+                            ],
+                            // Swipe left: home -> instruments (OBD)
+                            Expanded(
+                              child: PageView(
+                                controller: _pages,
+                                onPageChanged: (i) => setState(() => _page = i),
+                                children: [
+                                  compact ? _compactHome(gap) : _wideHome(gap),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      StatusBar(compact: compact),
+                                      SizedBox(height: gap),
+                                      Expanded(child: ObdDashboard(compact: compact)),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
-                    // Swipe left: home -> OBD dashboard
-                    Expanded(
-                      child: PageView(
-                        controller: _pages,
-                        onPageChanged: (i) => setState(() => _page = i),
-                        children: [
-                          compact ? _compactHome(gap) : _wideHome(gap),
-                          ObdDashboard(compact: compact),
-                        ],
-                      ),
-                    ),
-                    _PageDots(
-                      count: 2,
-                      current: _page,
-                      onTap: (i) => _pages.animateToPage(
-                        i,
-                        duration: const Duration(milliseconds: 350),
-                        curve: Curves.easeOutCubic,
-                      ),
-                    ),
-                    Dock(onSettings: _openSetup, compact: compact, dashboard: dashboard),
-                  ],
-                ),
-              );
-            },
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// Full screen: clock + music on the left, weather + speed on the right.
-  Widget _wideHome(double gap) => Row(
+  /// Full screen: music | car | speed, small widgets below.
+  Widget _wideHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          const StatusBar(),
+          SizedBox(height: gap),
           Expanded(
-            flex: 3,
-            child: Column(
+            flex: 5,
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const ClockHeader(),
-                SizedBox(height: gap),
-                const Expanded(child: MusicPanel()),
+                const Expanded(flex: 3, child: MusicPanel()),
+                SizedBox(width: gap),
+                const Expanded(flex: 4, child: CarStage()),
+                SizedBox(width: gap),
+                const Expanded(flex: 3, child: SpeedCard()),
               ],
             ),
           ),
-          SizedBox(width: gap),
+          SizedBox(height: gap),
           Expanded(
             flex: 2,
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Expanded(flex: 3, child: Panel(child: WeatherPanel())),
-                SizedBox(height: gap),
-                const Expanded(flex: 2, child: SpeedPanel()),
+                const Expanded(flex: 2, child: Panel(padding: EdgeInsets.all(20), child: WeatherPanel())),
+                SizedBox(width: gap),
+                const Expanded(child: EngineCard()),
+                SizedBox(width: gap),
+                const Expanded(child: FuelCard()),
               ],
             ),
           ),
         ],
       );
 
-  /// Split screen: clock on top, music, then weather + speed in one row.
+  /// Split screen: music on top, speed + weather below (no car: not enough room).
   Widget _compactHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const ClockHeader(compact: true),
+          const StatusBar(compact: true),
           SizedBox(height: gap),
           const Expanded(flex: 3, child: MusicPanel(compact: true)),
           SizedBox(height: gap),
@@ -162,51 +192,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Expanded(flex: 3, child: Panel(child: WeatherPanel(compact: true))),
+                const Expanded(child: SpeedCard()),
                 SizedBox(width: gap),
-                const Expanded(flex: 2, child: SpeedPanel()),
+                const Expanded(child: Panel(padding: EdgeInsets.all(18), child: WeatherPanel(compact: true))),
               ],
             ),
           ),
         ],
       );
-}
-
-class _PageDots extends StatelessWidget {
-  const _PageDots({required this.count, required this.current, required this.onTap});
-
-  final int count;
-  final int current;
-  final ValueChanged<int> onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 36,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          for (var i = 0; i < count; i++)
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onTap(i),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 250),
-                  width: i == current ? 28 : 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: i == current ? AppColors.textPrimary : AppColors.textTertiary,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 }
 
 class _SetupBanner extends StatelessWidget {
@@ -217,7 +210,7 @@ class _SetupBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.accent,
+      color: AppColors.warning,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),

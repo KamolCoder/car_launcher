@@ -168,7 +168,7 @@ final weatherProvider = StreamProvider<Weather?>((ref) {
 
 /// WMO code -> (description, icon, color).
 (String, IconData, Color) weatherLook(int code, bool isDay) {
-  const sun = AppColors.accent;
+  const sun = Color(0xFFFFC94D);
   const cloud = Color(0xFFB0B5BE);
   const rain = AppColors.cold;
   const snow = Color(0xFFE6F0FF);
@@ -219,52 +219,51 @@ class WeatherPanel extends ConsumerWidget {
     final (description, icon, color) = weatherLook(weather.code, weather.isDay);
 
     final current = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: compact ? 56 : 72, color: color),
-        SizedBox(width: compact ? 16 : 24),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(formatTemp(weather.temp), style: AppText.display.copyWith(fontSize: compact ? 56 : 76)),
-              const SizedBox(height: 6),
-              Text(
-                description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 20, color: AppColors.textPrimary),
-              ),
-            ],
-          ),
+        Icon(icon, size: 60, color: color),
+        const SizedBox(width: 18),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(formatTemp(weather.temp), style: AppText.display.copyWith(fontSize: 60)),
+            const SizedBox(height: 8),
+            Text(description, style: const TextStyle(fontSize: 18, color: AppColors.textPrimary)),
+            const SizedBox(height: 4),
+            Text(
+              '↑${formatTemp(weather.todayMax)}  ↓${formatTemp(weather.todayMin)}  ·  ${weather.windMs.round()} м/с',
+              style: const TextStyle(fontSize: 15, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
+            ),
+          ],
         ),
       ],
     );
 
-    final details = Text(
-      '↑${formatTemp(weather.todayMax)}  ↓${formatTemp(weather.todayMin)}   '
-      'ощущ. ${formatTemp(weather.feelsLike)}   ${weather.windMs.round()} м/с',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 17, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
-    );
-
-    return Column(
+    // Horizontal card: current conditions | next hours
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: SizedBox(width: 380, child: current),
-          ),
+          flex: 5,
+          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: current),
         ),
-        details,
         if (!compact && weather.hours.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [for (final h in weather.hours.take(5)) _HourCell(hour: h)],
+          Container(width: 1, margin: const EdgeInsets.symmetric(horizontal: 20), color: AppColors.glassBorder),
+          Expanded(
+            flex: 6,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                children: [
+                  for (final h in weather.hours.take(5))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: _HourCell(hour: h),
+                    ),
+                ],
+              ),
+            ),
           ),
         ],
       ],

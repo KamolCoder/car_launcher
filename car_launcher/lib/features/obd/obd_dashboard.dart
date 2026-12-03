@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,7 +5,10 @@ import '../../core/config.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
+import '../../core/widgets/arc_gauge.dart';
 import '../../core/widgets/panel.dart';
+import '../car/car_alert.dart';
+import '../home/home_cards.dart';
 import 'fuel.dart';
 import 'obd_screen.dart';
 
@@ -24,16 +25,9 @@ class ObdDashboard extends ConsumerWidget {
           loading: () => ObdState.unknown,
           error: (_, __) => ObdState.unknown,
         );
-    final gpsSpeed = ref.watch(speedProvider).when(
-          data: (v) => v,
-          loading: () => null,
-          error: (_, __) => null,
-        );
+    final speed = ref.watch(currentSpeedProvider);
     final v = obd.connected ? obd.values : const <String, double>{};
-
-    // OBD speed when connected, GPS otherwise
-    final speed = v['speed'] ?? gpsSpeed;
-    final gap = compact ? 16.0 : 20.0;
+    final gap = compact ? 14.0 : 20.0;
 
     final main = Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -42,7 +36,7 @@ class ObdDashboard extends ConsumerWidget {
         SizedBox(width: gap),
         Expanded(
           flex: compact ? 3 : 4,
-          child: Panel(child: _SpeedCenter(speed: speed, fromGps: v['speed'] == null && speed != null)),
+          child: Panel(child: _SpeedCenter(speed: speed.kmh, fromGps: speed.fromGps)),
         ),
         SizedBox(width: gap),
         Expanded(child: Panel(child: _CoolantGauge(temp: v['coolant']))),
@@ -81,10 +75,11 @@ class _SpeedCenter extends StatelessWidget {
         children: [
           SizedBox(
             width: 420,
-            child: Text(
-              speed == null ? '—' : speed!.round().toString(),
-              textAlign: TextAlign.center,
-              style: AppText.display.copyWith(fontSize: 220, letterSpacing: -8),
+            child: Center(
+              child: AnimatedNumber(
+                value: speed,
+                style: AppText.display.copyWith(fontSize: 220, letterSpacing: -8),
+              ),
             ),
           ),
           const SizedBox(height: 8),
@@ -112,11 +107,9 @@ class _RpmGauge extends StatelessWidget {
 
     return _GaugeFrame(
       label: 'ОБОРОТЫ',
-      painter: _ArcPainter(
-        fraction: value == null ? 0 : (value / _max).clamp(0.0, 1.0),
-        color: red ? AppColors.error : AppColors.accent,
-        markFraction: AppConfig.redlineRpm / _max,
-      ),
+      fraction: value == null ? 0 : value / _max,
+      arcColor: red ? AppColors.error : AppColors.accent,
+      markFraction: AppConfig.redlineRpm / _max,
       // Rounded to 10 rpm: the last digit only flickers
       value: value == null ? '—' : _thousands((value / 10).round() * 10),
       valueColor: color,
@@ -163,11 +156,9 @@ class _CoolantGauge extends StatelessWidget {
 
     return _GaugeFrame(
       label: 'ОЖ',
-      painter: _ArcPainter(
-        fraction: t == null ? 0 : ((t - _min) / (_max - _min)).clamp(0.0, 1.0),
-        color: t == null || (t >= _cold && t < _hot) ? AppColors.ok : color,
-        markFraction: (_hot - _min) / (_max - _min),
-      ),
+      fraction: t == null ? 0 : (t - _min) / (_max - _min),
+      arcColor: t == null || (t >= _cold && t < _hot) ? AppColors.ok : color,
+      markFraction: (_hot - _min) / (_max - _min),
       value: t == null ? '—' : '${t.round()}°',
       valueColor: color,
       unit: status,
@@ -180,14 +171,18 @@ class _CoolantGauge extends StatelessWidget {
 class _GaugeFrame extends StatelessWidget {
   const _GaugeFrame({
     required this.label,
-    required this.painter,
+    required this.fraction,
+    required this.arcColor,
+    required this.markFraction,
     required this.value,
     required this.valueColor,
     required this.unit,
   });
 
   final String label;
-  final CustomPainter painter;
+  final double fraction;
+  final Color arcColor;
+  final double markFraction;
   final String value;
   final Color valueColor;
   final String unit;
@@ -202,10 +197,13 @@ class _GaugeFrame extends StatelessWidget {
           child: Center(
             child: AspectRatio(
               aspectRatio: 1,
-              child: CustomPaint(
-                painter: painter,
+              child: ArcGauge(
+                fraction: fraction,
+                color: arcColor,
+                markFraction: markFraction,
+                strokeFactor: 0.07,
                 child: Padding(
-                  padding: const EdgeInsets.all(28),
+                  padding: const EdgeInsets.all(30),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Column(
@@ -227,59 +225,6 @@ class _GaugeFrame extends StatelessWidget {
   }
 }
 
-/// 270° arc, opening at the bottom. [markFraction] draws a small tick (redline / overheat).
-class _ArcPainter extends CustomPainter {
-  _ArcPainter({required this.fraction, required this.color, required this.markFraction});
-
-  static const _start = math.pi * 0.75;
-  static const _sweep = math.pi * 1.5;
-
-  final double fraction;
-  final Color color;
-  final double markFraction;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final stroke = size.shortestSide * 0.06;
-    final rect = Offset.zero & size;
-    final arcRect = rect.deflate(stroke / 2 + 2);
-
-    final track = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
-      ..strokeCap = StrokeCap.round
-      ..color = AppColors.surfaceHigh;
-    canvas.drawArc(arcRect, _start, _sweep, false, track);
-
-    if (fraction > 0) {
-      final active = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = stroke
-        ..strokeCap = StrokeCap.round
-        ..color = color;
-      canvas.drawArc(arcRect, _start, _sweep * fraction, false, active);
-    }
-
-    // Tick at markFraction on the outer edge
-    final angle = _start + _sweep * markFraction;
-    final center = rect.center;
-    final r = arcRect.width / 2;
-    final dir = Offset(math.cos(angle), math.sin(angle));
-    canvas.drawLine(
-      center + dir * (r - stroke * 1.2),
-      center + dir * (r + stroke * 0.6),
-      Paint()
-        ..color = AppColors.error
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_ArcPainter old) =>
-      old.fraction != fraction || old.color != color || old.markFraction != markFraction;
-}
-
 // ------------------------------------------------------------------ bottom metrics
 
 class _MetricsRow extends StatelessWidget {
@@ -291,12 +236,8 @@ class _MetricsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final v = values;
-    final rpm = v['rpm'] ?? 0;
     final voltage = v['voltage'];
-    final engineRunning = rpm > 400;
-    // Running engine: < 13.0 V = alternator not charging. Off: < 12.0 V = weak battery. > 15 V = overcharge.
-    final voltageBad = voltage != null &&
-        (voltage > 15.0 || (engineRunning ? voltage < 13.0 : voltage < 12.0));
+    final isVoltageBad = voltageBad(v);
 
     final per100 = fuelPer100Km(v);
     final lph = fuelRateLph(v);
@@ -311,7 +252,7 @@ class _MetricsRow extends StatelessWidget {
         label: 'АКБ',
         value: voltage == null ? '—' : voltage.toStringAsFixed(1),
         unit: 'В',
-        color: voltageBad ? AppColors.error : AppColors.textPrimary,
+        color: isVoltageBad ? AppColors.error : AppColors.textPrimary,
       ),
       _Metric(label: 'РАСХОД', value: fuelValue, unit: fuelUnit),
       _Metric(
@@ -397,7 +338,7 @@ class _ObdStatusBar extends StatelessWidget {
     final text = [obdStatusText(state), if (state.error != null) state.error!].join(' · ');
 
     return Material(
-      color: AppColors.surface,
+      color: AppColors.glass,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),

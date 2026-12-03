@@ -31,3 +31,26 @@ final speedProvider = StreamProvider<double?>((ref) async* {
     ),
   ).map((p) => p.speed < 0.5 ? 0.0 : p.speed * 3.6);
 });
+
+/// Speed for display: OBD when connected (exact, no GPS lag), GPS otherwise.
+final currentSpeedProvider = Provider<({double? kmh, bool fromGps})>((ref) {
+  final obd = ref.watch(obdStateProvider).when(
+        data: (s) => s.connected ? s.values['speed'] : null,
+        loading: () => null,
+        error: (_, __) => null,
+      );
+  if (obd != null) return (kmh: obd, fromGps: false);
+  final gps = ref.watch(speedProvider).when(
+        data: (v) => v,
+        loading: () => null,
+        error: (_, __) => null,
+      );
+  return (kmh: gps, fromGps: gps != null);
+});
+
+/// Live OBD values (empty map when not connected).
+final obdValuesProvider = Provider<Map<String, double>>((ref) => ref.watch(obdStateProvider).when(
+      data: (s) => s.connected ? s.values : const <String, double>{},
+      loading: () => const <String, double>{},
+      error: (_, __) => const <String, double>{},
+    ));

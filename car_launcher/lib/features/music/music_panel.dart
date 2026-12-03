@@ -29,14 +29,20 @@ class MusicPanel extends ConsumerWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          const ColoredBox(color: AppColors.surface),
-          // Blurred album art as the card background
+          // Glass card; with a track playing, its blurred cover shows through
+          const Panel(padding: EdgeInsets.zero, child: SizedBox.expand()),
           if (art != null) ...[
             ImageFiltered(
               imageFilter: ui.ImageFilter.blur(sigmaX: 60, sigmaY: 60, tileMode: TileMode.decal),
-              child: Image.memory(art, fit: BoxFit.cover, gaplessPlayback: true),
+              child: Opacity(opacity: 0.7, child: Image.memory(art, fit: BoxFit.cover, gaplessPlayback: true)),
             ),
-            const ColoredBox(color: Color(0x99000000)),
+            const ColoredBox(color: Color(0x80000000)),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(Panel.radius),
+                border: Border.all(color: AppColors.glassBorder),
+              ),
+            ),
           ],
           Padding(
             padding: EdgeInsets.all(compact ? 20 : 28),
@@ -81,58 +87,78 @@ class _MusicContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!state.hasAccess) ...[
-          const _AccessHint(),
-          const SizedBox(height: 16),
-        ],
-        // Swipe zone: art + track info (not the slider, to avoid gesture conflicts)
-        Expanded(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onHorizontalDragEnd: _onSwipe,
-            child: Row(
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Narrow column (home page center layout): art on top, text centered below
+        final vertical = box.maxWidth < 520;
+        final small = compact || vertical;
+
+        final art = GestureDetector(
+          onTap: () {
+            HapticFeedback.mediumImpact();
+            _onPlayPause();
+          },
+          child: _AlbumArt(art: state.art),
+        );
+
+        final swipeContent = vertical
+            ? Column(
+                children: [
+                  Expanded(child: Center(child: art)),
+                  const SizedBox(height: 16),
+                  _TrackInfo(state: state, compact: true, centered: true),
+                ],
+              )
+            : Row(
+                children: [
+                  art,
+                  SizedBox(width: compact ? 20 : 28),
+                  Expanded(child: _TrackInfo(state: state, compact: compact)),
+                ],
+              );
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!state.hasAccess) ...[
+              const _AccessHint(),
+              const SizedBox(height: 16),
+            ],
+            // Swipe zone: art + track info (not the slider, to avoid gesture conflicts)
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragEnd: _onSwipe,
+                child: swipeContent,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ProgressBar(state: state),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                GestureDetector(
-                  onTap: () {
-                    HapticFeedback.mediumImpact();
-                    _onPlayPause();
-                  },
-                  child: _AlbumArt(art: state.art),
+                RoundButton(
+                  icon: Icons.skip_previous_rounded,
+                  size: small ? 64 : 92,
+                  onTap: NativeBridge.previous,
                 ),
-                SizedBox(width: compact ? 20 : 28),
-                Expanded(child: _TrackInfo(state: state, compact: compact)),
+                RoundButton(
+                  icon: state.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  size: small ? 84 : 116,
+                  filled: true,
+                  onTap: _onPlayPause,
+                ),
+                RoundButton(
+                  icon: Icons.skip_next_rounded,
+                  size: small ? 64 : 92,
+                  onTap: NativeBridge.next,
+                ),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        ProgressBar(state: state),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: [
-            RoundButton(
-              icon: Icons.skip_previous_rounded,
-              size: compact ? 76 : 92,
-              onTap: NativeBridge.previous,
-            ),
-            RoundButton(
-              icon: state.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              size: compact ? 96 : 116,
-              filled: true,
-              onTap: _onPlayPause,
-            ),
-            RoundButton(
-              icon: Icons.skip_next_rounded,
-              size: compact ? 76 : 92,
-              onTap: NativeBridge.next,
-            ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -162,39 +188,45 @@ class _AlbumArt extends StatelessWidget {
 }
 
 class _TrackInfo extends StatelessWidget {
-  const _TrackInfo({required this.state, required this.compact});
+  const _TrackInfo({required this.state, required this.compact, this.centered = false});
 
   final MediaState state;
   final bool compact;
+  final bool centered;
 
   @override
   Widget build(BuildContext context) {
     final title = state.title ?? (state.hasSession ? '—' : 'Музыка не играет');
     final subtitle = state.artist ?? (state.hasSession ? '' : 'Нажмите ▶ — запустится Яндекс Музыка');
 
+    final align = centered ? TextAlign.center : TextAlign.start;
+
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: centered ? MainAxisSize.min : MainAxisSize.max,
+      crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
         Text(
           title,
-          maxLines: 2,
+          textAlign: align,
+          maxLines: centered ? 1 : 2,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: compact ? 28 : 36,
+            fontSize: centered ? 24 : (compact ? 28 : 36),
             fontWeight: FontWeight.w600,
             height: 1.15,
             color: AppColors.textPrimary,
           ),
         ),
-        const SizedBox(height: 12),
+        SizedBox(height: centered ? 6 : 12),
         Text(
           subtitle,
-          maxLines: 2,
+          textAlign: align,
+          maxLines: centered ? 1 : 2,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: compact ? 20 : 24, color: AppColors.textPrimary.withValues(alpha: 0.65)),
+          style: TextStyle(fontSize: centered ? 18 : (compact ? 20 : 24), color: AppColors.textPrimary.withValues(alpha: 0.65)),
         ),
-        if (state.hasSession) ...[
+        if (state.hasSession && !centered) ...[
           const SizedBox(height: 16),
           Text(
             AppConfig.appName(state.packageName).toUpperCase(),

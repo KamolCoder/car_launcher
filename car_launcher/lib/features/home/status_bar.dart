@@ -6,37 +6,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
-import '../../core/widgets/panel.dart';
+import '../weather/weather.dart';
 
-const _tabular = AppText.tabular;
-
-/// Top bar: big thin time on the left, date + ignition/battery on the right.
-class ClockHeader extends StatelessWidget {
-  const ClockHeader({super.key, this.compact = false});
+/// Top bar: big thin clock + date on the left; weather, tablet battery, ignition and OBD on the right.
+class StatusBar extends StatelessWidget {
+  const StatusBar({super.key, this.compact = false});
 
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: compact ? 72 : 96,
+      height: compact ? 60 : 76,
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(child: ClockWidget(compact: compact)),
-          const StatusIndicators(),
+          const _StatusIcons(),
         ],
       ),
     );
   }
-}
-
-/// Big speed number for the home page (OBD if connected, GPS otherwise).
-class SpeedPanel extends StatelessWidget {
-  const SpeedPanel({super.key});
-
-  @override
-  Widget build(BuildContext context) => const Panel(child: Center(child: SpeedWidget()));
 }
 
 class ClockWidget extends StatefulWidget {
@@ -94,12 +83,12 @@ class _ClockWidgetState extends State<ClockWidget> {
         children: [
           Text(
             '${_two(_now.hour)}:${_two(_now.minute)}',
-            style: AppText.display.copyWith(fontSize: compact ? 72 : 96),
+            style: AppText.display.copyWith(fontSize: compact ? 56 : 72),
           ),
-          SizedBox(width: compact ? 16 : 24),
+          SizedBox(width: compact ? 14 : 20),
           Text(
-            '${_weekdays[_now.weekday - 1]}, ${_now.day} ${_months[_now.month - 1]}',
-            style: TextStyle(fontSize: compact ? 20 : 24, color: AppColors.textSecondary),
+            '${_weekdays[_now.weekday - 1]}, ${_now.day} ${_months[_now.month - 1]}'.toUpperCase(),
+            style: AppText.label.copyWith(fontSize: compact ? 15 : 17),
           ),
         ],
       ),
@@ -107,43 +96,8 @@ class _ClockWidgetState extends State<ClockWidget> {
   }
 }
 
-class SpeedWidget extends ConsumerWidget {
-  const SpeedWidget({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final obdSpeed = ref.watch(obdStateProvider).when(
-          data: (s) => s.connected ? s.values['speed'] : null,
-          loading: () => null,
-          error: (_, __) => null,
-        );
-    final gpsSpeed = ref.watch(speedProvider).when(
-          data: (kmh) => kmh,
-          loading: () => null,
-          error: (_, __) => null,
-        );
-    final kmh = obdSpeed ?? gpsSpeed;
-
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            kmh == null ? '—' : kmh.round().toString(),
-            style: AppText.display.copyWith(fontSize: 120, letterSpacing: -4),
-          ),
-          const SizedBox(height: 8),
-          Text('КМ/Ч', style: AppText.label.copyWith(fontSize: 18)),
-        ],
-      ),
-    );
-  }
-}
-
-/// Ignition state + battery percent (top-right corner of the speed panel).
-class StatusIndicators extends ConsumerWidget {
-  const StatusIndicators({super.key});
+class _StatusIcons extends ConsumerWidget {
+  const _StatusIcons();
 
   static const _lowBattery = 20;
 
@@ -165,29 +119,65 @@ class StatusIndicators extends ConsumerWidget {
           loading: () => CarStatus.unknown,
           error: (_, __) => CarStatus.unknown,
         );
-    final on = status.ignitionOn;
-    final ignitionColor = on ? AppColors.ok : AppColors.textSecondary;
+    final obd = ref.watch(obdStateProvider).when(
+          data: (v) => v,
+          loading: () => ObdState.unknown,
+          error: (_, __) => ObdState.unknown,
+        );
+    final weather = ref.watch(weatherProvider).when(
+          data: (w) => w,
+          loading: () => null,
+          error: (_, __) => null,
+        );
 
     final level = status.batteryLevel;
     final batteryColor = level >= 0 && level < _lowBattery && !status.charging
         ? AppColors.error
-        : (status.charging ? AppColors.ok : AppColors.textSecondary);
+        : AppColors.textSecondary;
+    final obdColor = switch (obd.status) {
+      ObdStatus.connected => AppColors.ok,
+      ObdStatus.connecting || ObdStatus.initializing => AppColors.warning,
+      ObdStatus.error => AppColors.error,
+      _ => AppColors.textTertiary,
+    };
+
+    final weatherIcon = weather == null ? null : weatherLook(weather.code, weather.isDay);
+    const textStyle = TextStyle(fontSize: 18, color: AppColors.textSecondary, fontFeatures: AppText.tabular);
 
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(on ? Icons.bolt_rounded : Icons.local_parking_rounded, color: ignitionColor, size: 24),
-        const SizedBox(width: 6),
-        Text(on ? 'Зажигание' : 'Парковка', style: TextStyle(fontSize: 18, color: ignitionColor)),
-        if (level >= 0) ...[
-          const SizedBox(width: 16),
-          Icon(_batteryIcon(level, status.charging), color: batteryColor, size: 24),
-          const SizedBox(width: 4),
-          Text(
-            '$level%',
-            style: TextStyle(fontSize: 18, color: batteryColor, fontFeatures: _tabular),
-          ),
+        if (weather != null && weatherIcon != null) ...[
+          Icon(weatherIcon.$2, size: 24, color: weatherIcon.$3),
+          const SizedBox(width: 6),
+          Text(formatTemp(weather.temp), style: textStyle.copyWith(color: AppColors.textPrimary)),
+          const SizedBox(width: 22),
         ],
+        Icon(
+          status.ignitionOn ? Icons.bolt_rounded : Icons.local_parking_rounded,
+          size: 22,
+          color: status.ignitionOn ? AppColors.accent : AppColors.textTertiary,
+        ),
+        const SizedBox(width: 18),
+        if (level >= 0) ...[
+          Icon(_batteryIcon(level, status.charging), color: batteryColor, size: 22),
+          const SizedBox(width: 4),
+          Text('$level%', style: textStyle.copyWith(color: batteryColor)),
+          const SizedBox(width: 22),
+        ],
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: obdColor,
+            boxShadow: [
+              if (obd.connected) BoxShadow(color: obdColor.withValues(alpha: 0.6), blurRadius: 8),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        const Text('OBD', style: AppText.label),
       ],
     );
   }
