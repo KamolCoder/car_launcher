@@ -1,6 +1,10 @@
 package uz.kamol.car_launcher
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,6 +22,12 @@ abstract class BaseCarActivity : FlutterActivity() {
         private const val MEDIA_STATE_CHANNEL = "car_launcher/media_state"
         private const val SYSTEM_CHANNEL = "car_launcher/system"
         private const val IGNITION_CHANNEL = "car_launcher/ignition"
+        private const val OBD_CHANNEL = "car_launcher/obd"
+        private const val OBD_STATE_CHANNEL = "car_launcher/obd_state"
+        private const val LOG_CHANNEL = "car_launcher/log"
+        private const val VOICE_CHANNEL = "car_launcher/voice"
+        private val LOG_MUTATIONS = setOf("setSetting", "setOdometer", "addFuel", "deleteFuel", "serviceDone", "setServiceInterval")
+        private const val REQUEST_BLUETOOTH = 4201
     }
 
     /** True for the split-screen dashboard. */
@@ -25,6 +35,8 @@ abstract class BaseCarActivity : FlutterActivity() {
 
     private var carSink: EventChannel.EventSink? = null
     private var mediaListener: ((Map<String, Any?>) -> Unit)? = null
+    private var obdListener: ((Map<String, Any?>) -> Unit)? = null
+    private var voiceListener: ((Int) -> Unit)? = null
 
     private val ignitionListener: (Boolean) -> Unit = { on ->
         runOnUiThread {
@@ -43,6 +55,8 @@ abstract class BaseCarActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MediaHub.init(this)
+        TripRecorder.init(this)
+        ObdManager.init(this)
         CarState.readBattery(this)
         CarState.addListener(ignitionListener)
         CarState.addBatteryListener(batteryListener)
@@ -54,7 +68,14 @@ abstract class BaseCarActivity : FlutterActivity() {
         super.onResume()
         MediaHub.refresh() // user may have just granted notification access
         CarState.readBattery(this)
+        ObdManager.refresh() // Bluetooth permission may have just been granted
         applyScreenFlags(CarState.ignitionOn)
+        AppVisibility.setLauncherVisible(true)
+    }
+
+    override fun onPause() {
+        AppVisibility.setLauncherVisible(false)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -62,6 +83,10 @@ abstract class BaseCarActivity : FlutterActivity() {
         CarState.removeBatteryListener(batteryListener)
         mediaListener?.let { MediaHub.removeStateListener(it) }
         mediaListener = null
+        obdListener?.let { ObdManager.removeListener(it) }
+        obdListener = null
+        voiceListener?.let { VoiceBus.removeListener(it) }
+        voiceListener = null
         super.onDestroy()
     }
 
@@ -114,6 +139,142 @@ abstract class BaseCarActivity : FlutterActivity() {
             }
         })
 
+        // Int: launcher page requested by a voice command
+        EventChannel(messenger, VOICE_CHANNEL).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                voiceListener?.let { VoiceBus.removeListener(it) }
+                val listener: (Int) -> Unit = { page ->
+                    runOnUiThread {
+                        VoiceBus.pendingPage = null
+                        events.success(page)
+                    }
+                }
+                voiceListener = listener
+                VoiceBus.addListener(listener)
+                VoiceBus.pendingPage?.let {
+                    VoiceBus.pendingPage = null
+                    events.success(it)
+                }
+            }
+
+            override fun onCancel(arguments: Any?) {
+                voiceListener?.let { VoiceBus.removeListener(it) }
+                voiceListener = null
+            }
+        })
+
+        // Map: see ObdManager.snapshot()
+        EventChannel(messenger, OBD_STATE_CHANNEL).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                obdListener?.let { ObdManager.removeListener(it) }
+                val listener: (Map<String, Any?>) -> Unit = { state -> runOnUiThread { events.success(state) } }
+                obdListener = listener
+                ObdManager.addListener(listener)
+                events.success(ObdManager.snapshot())
+            }
+
+            override fun onCancel(arguments: Any?) {
+                obdListener?.let { ObdManager.removeListener(it) }
+                obdListener = null
+            }
+        })
+
+        MethodChannel(messenger, OBD_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pairedDevices" -> result.success(ObdManager.pairedDevices())
+                "selectDevice" -> {
+                    val address = call.argument<String>("address")
+                    if (address == null) {
+                        result.error("bad_args", "address is required", null)
+                        return@setMethodCallHandler
+                    }
+                    ObdManager.selectDevice(address, call.argument<String>("name") ?: address)
+                    result.success(null)
+                }
+                "connect" -> {
+                    ObdManager.connectNow()
+                    result.success(null)
+                }
+                "disconnect" -> {
+                    ObdManager.disconnect()
+                    result.success(null)
+                }
+                "readDtc" -> {
+                    ObdManager.readDtc()
+                    result.success(null)
+                }
+                "clearDtc" -> {
+                    ObdManager.clearDtc()
+                    result.success(null)
+                }
+                "requestPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQUEST_BLUETOOTH)
+                    }
+                    result.success(null)
+                }
+                "openBluetoothSettings" -> {
+                    startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // Logbook: odometer, trips, refuels, service, 0-100, settings (TripRecorder)
+        MethodChannel(messenger, LOG_CHANNEL).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "summary" -> result.success(TripRecorder.liveSnapshot())
+                    "settings" -> result.success(TripRecorder.settings())
+                    "setSetting" -> {
+                        TripRecorder.setSetting(call.argument<String>("key")!!, call.argument<Any>("value"))
+                        result.success(null)
+                    }
+                    "setOdometer" -> {
+                        TripRecorder.setOdometer(call.argument<Number>("km")!!.toDouble())
+                        result.success(null)
+                    }
+                    "addFuel" -> {
+                        TripRecorder.addFuel(
+                            call.argument<Number>("liters")!!.toDouble(),
+                            call.argument<Number>("price")?.toDouble() ?: 0.0,
+                            call.argument<Boolean>("full") ?: false,
+                        )
+                        result.success(null)
+                    }
+                    "deleteFuel" -> {
+                        TripRecorder.deleteFuel(call.argument<Number>("id")!!.toLong())
+                        result.success(null)
+                    }
+                    "fuelList" -> result.success(TripRecorder.fuelList())
+                    "fuelStats" -> result.success(TripRecorder.fuelStats())
+                    "serviceList" -> result.success(TripRecorder.serviceList())
+                    "serviceDone" -> {
+                        TripRecorder.serviceDone(call.argument<String>("key")!!, call.argument<Number>("odo")?.toDouble())
+                        result.success(null)
+                    }
+                    "setServiceInterval" -> {
+                        TripRecorder.setServiceInterval(
+                            call.argument<String>("key")!!,
+                            call.argument<Number>("km")!!.toInt(),
+                            call.argument<Number>("months")!!.toInt(),
+                        )
+                        result.success(null)
+                    }
+                    "dailyList" -> result.success(TripRecorder.dailyList(call.argument<Number>("days")?.toInt() ?: 30))
+                    "tripList" -> result.success(TripRecorder.tripList(call.argument<Number>("limit")?.toInt() ?: 50))
+                    "accelList" -> result.success(TripRecorder.accelList())
+                    "healthHistory" -> result.success(HealthMonitor.history(call.argument<Number>("days")?.toInt() ?: 90))
+                    else -> result.notImplemented()
+                }
+                // Push fresh counters (odometer, fuel left...) to the UI even without OBD traffic
+                if (call.method in LOG_MUTATIONS) ObdManager.refresh()
+            } catch (e: Exception) {
+                result.error("log_error", e.message, null)
+            }
+        }
+
         MethodChannel(messenger, SYSTEM_CHANNEL).setMethodCallHandler { call, result ->
             val ctx = this@BaseCarActivity
             when (call.method) {
@@ -121,6 +282,8 @@ abstract class BaseCarActivity : FlutterActivity() {
                 "hasOverlayPermission" -> result.success(SystemActions.hasOverlayPermission(ctx))
                 "isDefaultLauncher" -> result.success(SystemActions.isDefaultLauncher(ctx))
                 "isIgnoringBatteryOptimizations" -> result.success(SystemActions.isIgnoringBatteryOptimizations(ctx))
+                "isDeviceAdmin" -> result.success(SystemActions.isDeviceAdmin(ctx))
+                "requestDeviceAdmin" -> result.success(SystemActions.requestDeviceAdmin(ctx))
                 "openNotificationAccessSettings" -> result.success(SystemActions.openNotificationAccessSettings(ctx))
                 "openOverlaySettings" -> result.success(SystemActions.openOverlaySettings(ctx))
                 "openHomeSettings" -> result.success(SystemActions.openHomeSettings(ctx))
@@ -139,9 +302,24 @@ abstract class BaseCarActivity : FlutterActivity() {
                     SystemActions.exitSplit(ctx)
                     result.success(null)
                 }
+                "startVoice" -> {
+                    VoiceActivity.start(ctx)
+                    result.success(null)
+                }
+                "voiceFloating" -> result.success(FloatingMic.isEnabled(ctx))
+                "setVoiceFloating" -> {
+                    FloatingMic.setEnabled(ctx, call.argument<Boolean>("on") ?: true)
+                    AppVisibility.refresh()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_BLUETOOTH) ObdManager.refresh()
     }
 
     /** Ignition ON -> keep screen on. OFF -> system screen timeout turns it off. */

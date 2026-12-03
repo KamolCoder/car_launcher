@@ -1,6 +1,9 @@
 package uz.kamol.car_launcher
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,6 +11,12 @@ import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
+
+object AppPackages {
+    const val YANDEX_NAVIGATOR = "ru.yandex.yandexnavi"
+    const val YANDEX_MUSIC = "ru.yandex.music"
+    const val YOUTUBE = "com.google.android.youtube"
+}
 
 object SystemActions {
     private const val TAG = "SystemActions"
@@ -57,6 +66,64 @@ object SystemActions {
         bringLauncherToFront(activity)
         if (activity is DashboardActivity) activity.finishAndRemoveTask()
     }
+
+    // ---------------------------------------------------------------- ignition OFF cleanup
+
+    /** Apps we close on ignition OFF (navigation, media). */
+    private val APPS_TO_CLOSE = listOf(
+        AppPackages.YANDEX_NAVIGATOR,
+        AppPackages.YANDEX_MUSIC,
+        AppPackages.YOUTUBE,
+    )
+
+    /**
+     * Without root an app can't remove other apps from recents. What we can do:
+     * close our split-screen task, bring the launcher to front (other apps go to background),
+     * then kill their background processes. A process with an active foreground service
+     * (e.g. Navigator with a running route) may survive.
+     */
+    fun closeAppsToHome(context: Context) {
+        DashboardActivity.finishCurrent()
+        bringLauncherToFront(context)
+    }
+
+    fun killBackgroundApps(context: Context) {
+        val am = context.getSystemService(ActivityManager::class.java)
+        for (pkg in APPS_TO_CLOSE) {
+            try {
+                am.killBackgroundProcesses(pkg)
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot kill $pkg", e)
+            }
+        }
+    }
+
+    private fun adminComponent(context: Context) = ComponentName(context, CarDeviceAdmin::class.java)
+
+    fun isDeviceAdmin(context: Context): Boolean =
+        context.getSystemService(DevicePolicyManager::class.java).isAdminActive(adminComponent(context))
+
+    /** Turns the screen off right away (needs device admin; otherwise the system timeout does it). */
+    fun lockScreen(context: Context): Boolean {
+        if (!isDeviceAdmin(context)) return false
+        return try {
+            context.getSystemService(DevicePolicyManager::class.java).lockNow()
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "lockNow failed", e)
+            false
+        }
+    }
+
+    fun requestDeviceAdmin(context: Context) = safeStart(
+        context,
+        Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent(context))
+            .putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "Нужно только чтобы гасить экран при выключении зажигания",
+            ),
+    )
 
     fun openDialer(context: Context): Boolean =
         safeStart(context, Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

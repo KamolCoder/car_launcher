@@ -20,7 +20,8 @@ class RoundButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: filled ? AppColors.accent : AppColors.surfaceHigh,
+      // Filled = main action (white disc), others = translucent
+      color: filled ? AppColors.textPrimary : const Color(0x1FFFFFFF),
       shape: const CircleBorder(),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

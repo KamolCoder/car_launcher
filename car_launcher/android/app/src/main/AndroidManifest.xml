@@ -9,14 +9,31 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Ignition OFF: kill background navigation / media apps -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <!-- Voice commands (SpeechRecognizer) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- ELM327 OBD adapter (Bluetooth Classic SPP) -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
 
     <!-- Android 11+ package visibility: apps we launch from the dock -->
     <queries>
         <package android:name="ru.yandex.music" />
         <package android:name="ru.yandex.yandexnavi" />
-        <package android:name="ru.yandex.yandexmaps" />
+        <package android:name="com.google.android.youtube" />
         <intent>
             <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -70,6 +87,15 @@
                 android:resource="@style/NormalTheme" />
         </activity>
 
+        <!-- Voice prompt over any app: own task so the app underneath stays in front -->
+        <activity
+            android:name=".VoiceActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="uz.kamol.car_launcher.voice"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Gives access to active media sessions (Yandex Music etc.) -->
         <service
             android:name=".MediaListenerService"
@@ -88,8 +114,22 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Car head unit mode: reacts to ignition (charger state) to control media playback" />
+                android:value="Car head unit mode: reacts to ignition (charger state) to control media playback and keeps the OBD-II Bluetooth adapter connection while driving" />
         </service>
+
+        <!-- Device admin (force-lock only): screen off on ignition OFF -->
+        <receiver
+            android:name=".CarDeviceAdmin"
+            android:exported="true"
+            android:label="Car Launcher: выключение экрана"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".BootReceiver"

@@ -52,6 +52,501 @@ class CarStatus {
   final bool charging;
 }
 
+enum ObdStatus { idle, noPermission, noDevice, connecting, initializing, connected, error }
+
+/// ELM327 state from ObdManager.kt.
+class ObdState {
+  const ObdState({
+    required this.status,
+    required this.error,
+    required this.deviceName,
+    required this.deviceAddress,
+    required this.elmVersion,
+    required this.protocol,
+    required this.supportedPids,
+    required this.values,
+    required this.hasPermission,
+    this.log = LiveLog.empty,
+    this.health = HealthData.empty,
+    this.dtc = DtcState.empty,
+    this.eco,
+  });
+
+  static const unknown = ObdState(
+    status: ObdStatus.idle,
+    error: null,
+    deviceName: null,
+    deviceAddress: null,
+    elmVersion: null,
+    protocol: null,
+    supportedPids: [],
+    values: {},
+    hasPermission: false,
+  );
+
+  final ObdStatus status;
+  final String? error;
+  final String? deviceName;
+  final String? deviceAddress;
+  final String? elmVersion;
+  final String? protocol;
+
+  /// Mode 01 PIDs reported by the ECU (0100/0120/0140... bitmasks).
+  final List<int> supportedPids;
+
+  /// Keys: rpm, speed (km/h), map (kPa), maf (g/s), throttle (%), load (%), coolant (°C), iat (°C),
+  /// timing (°), fuel (%), voltage (V, ATRV).
+  final Map<String, double> values;
+  final bool hasPermission;
+
+  /// Logbook counters (TripRecorder.liveSnapshot), pushed with every OBD update.
+  final LiveLog log;
+
+  /// Engine-health aggregates (HealthMonitor.kt).
+  final HealthData health;
+
+  /// Trouble codes (modes 03 / 07).
+  final DtcState dtc;
+
+  /// Driving style over the last 20 min (EcoMonitor.kt), null = not enough driving.
+  final EcoData? eco;
+
+  bool get connected => status == ObdStatus.connected;
+
+  static ObdStatus _status(String? s) => switch (s) {
+        'no_permission' => ObdStatus.noPermission,
+        'no_device' => ObdStatus.noDevice,
+        'connecting' => ObdStatus.connecting,
+        'initializing' => ObdStatus.initializing,
+        'connected' => ObdStatus.connected,
+        'error' => ObdStatus.error,
+        _ => ObdStatus.idle,
+      };
+
+  factory ObdState.fromMap(Map<Object?, Object?> m) => ObdState(
+        status: _status(m['status'] as String?),
+        error: m['error'] as String?,
+        deviceName: m['deviceName'] as String?,
+        deviceAddress: m['deviceAddress'] as String?,
+        elmVersion: m['elmVersion'] as String?,
+        protocol: m['protocol'] as String?,
+        supportedPids: [
+          for (final p in (m['supportedPids'] as List?) ?? const []) (p as num).toInt(),
+        ],
+        values: {
+          for (final e in ((m['values'] as Map?) ?? const {}).entries)
+            e.key as String: (e.value as num).toDouble(),
+        },
+        hasPermission: m['hasPermission'] as bool? ?? false,
+        log: LiveLog.fromMap(Map<Object?, Object?>.from((m['log'] as Map?) ?? const {})),
+        health: HealthData.fromMap(Map<Object?, Object?>.from((m['health'] as Map?) ?? const {})),
+        dtc: DtcState.fromMap(Map<Object?, Object?>.from((m['dtc'] as Map?) ?? const {})),
+        eco: m['eco'] == null ? null : EcoData.fromMap(Map<Object?, Object?>.from(m['eco'] as Map)),
+      );
+}
+
+/// Driving-style score (0..100) and its inputs for the last 20 minutes.
+class EcoData {
+  const EcoData({
+    required this.score,
+    required this.eco,
+    required this.smooth,
+    required this.l100,
+    required this.expected,
+    required this.km,
+    required this.minutes,
+    required this.harshAccel,
+    required this.harshBrake,
+    required this.highRpmPct,
+  });
+
+  final double score;
+  final double eco;
+  final double smooth;
+  final double l100;
+
+  /// Spark norm for the window's average speed, L/100km.
+  final double expected;
+  final double km;
+  final double minutes;
+  final int harshAccel;
+  final int harshBrake;
+  final double highRpmPct;
+
+  factory EcoData.fromMap(Map<Object?, Object?> m) => EcoData(
+        score: _d(m['score']) ?? 0,
+        eco: _d(m['eco']) ?? 0,
+        smooth: _d(m['smooth']) ?? 0,
+        l100: _d(m['l100']) ?? 0,
+        expected: _d(m['expected']) ?? 0,
+        km: _d(m['km']) ?? 0,
+        minutes: _d(m['minutes']) ?? 0,
+        harshAccel: (m['harshAccel'] as num?)?.toInt() ?? 0,
+        harshBrake: (m['harshBrake'] as num?)?.toInt() ?? 0,
+        highRpmPct: _d(m['highRpmPct']) ?? 0,
+      );
+}
+
+/// See HealthMonitor.snapshot(). Idle values are averages over the last warm-idle minute.
+class HealthData {
+  const HealthData({
+    this.idle = const {},
+    this.idleAgeSec,
+    this.o2PerTen,
+    this.o2Min,
+    this.o2Max,
+    this.warmupMin,
+    this.coolantStart,
+    this.runMin,
+    this.maxCoolant,
+    this.chargingV,
+    this.restingV,
+  });
+
+  static const empty = HealthData();
+
+  /// Keys: rpm, rpmSd, map, stft, ltft, load, timing.
+  final Map<String, double> idle;
+  final double? idleAgeSec;
+  final double? o2PerTen;
+  final double? o2Min;
+  final double? o2Max;
+  final double? warmupMin;
+  final double? coolantStart;
+  final double? runMin;
+  final double? maxCoolant;
+  final double? chargingV;
+  final double? restingV;
+
+  factory HealthData.fromMap(Map<Object?, Object?> m) => HealthData(
+        idle: {
+          for (final e in ((m['idle'] as Map?) ?? const {}).entries) e.key as String: (e.value as num).toDouble(),
+        },
+        idleAgeSec: _d(m['idleAgeSec']),
+        o2PerTen: _d(m['o2PerTen']),
+        o2Min: _d(m['o2Min']),
+        o2Max: _d(m['o2Max']),
+        warmupMin: _d(m['warmupMin']),
+        coolantStart: _d(m['coolantStart']),
+        runMin: _d(m['runMin']),
+        maxCoolant: _d(m['maxCoolant']),
+        chargingV: _d(m['chargingV']),
+        restingV: _d(m['restingV']),
+      );
+}
+
+class DtcState {
+  const DtcState({this.stored, this.pending, this.readAt, this.message});
+
+  static const empty = DtcState();
+
+  /// null = not read yet.
+  final List<String>? stored;
+  final List<String>? pending;
+  final DateTime? readAt;
+
+  /// Result of the last clear request.
+  final String? message;
+
+  factory DtcState.fromMap(Map<Object?, Object?> m) => DtcState(
+        stored: (m['stored'] as List?)?.cast<String>(),
+        pending: (m['pending'] as List?)?.cast<String>(),
+        readAt: m['ts'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['ts'] as num).toInt()),
+        message: m['message'] as String?,
+      );
+}
+
+/// One day of warm-idle readings (CarDb.health).
+class HealthDay {
+  const HealthDay(this.day, this.values);
+
+  final DateTime day;
+
+  /// Keys: ltft, stft, idle_rpm, idle_sd, map, volt, warmup.
+  final Map<String, double> values;
+}
+
+double? _d(Object? v) => (v as num?)?.toDouble();
+
+/// Live logbook counters.
+class LiveLog {
+  const LiveLog({
+    this.odometer,
+    this.odometerSet = false,
+    this.todayKm,
+    this.tripKm,
+    this.tripLiters,
+    this.tripSeconds,
+    this.sinceRefuelKm,
+    this.sinceRefuelLiters,
+    this.fuelLeft,
+    this.range,
+    this.accelState = 'idle',
+    this.accelElapsed,
+    this.accelLast,
+    this.oilKmLeft,
+  });
+
+  static const empty = LiveLog();
+
+  final double? odometer;
+  final bool odometerSet;
+  final double? todayKm;
+  final double? tripKm;
+  final double? tripLiters;
+  final double? tripSeconds;
+  final double? sinceRefuelKm;
+  final double? sinceRefuelLiters;
+  final double? fuelLeft;
+  final double? range;
+
+  /// idle | armed | running
+  final String accelState;
+  final double? accelElapsed;
+  final double? accelLast;
+  final double? oilKmLeft;
+
+  factory LiveLog.fromMap(Map<Object?, Object?> m) => LiveLog(
+        odometer: _d(m['odometer']),
+        odometerSet: m['odometerSet'] as bool? ?? false,
+        todayKm: _d(m['todayKm']),
+        tripKm: _d(m['tripKm']),
+        tripLiters: _d(m['tripLiters']),
+        tripSeconds: _d(m['tripSeconds']),
+        sinceRefuelKm: _d(m['sinceRefuelKm']),
+        sinceRefuelLiters: _d(m['sinceRefuelLiters']),
+        fuelLeft: _d(m['fuelLeft']),
+        range: _d(m['range']),
+        accelState: m['accelState'] as String? ?? 'idle',
+        accelElapsed: _d(m['accelElapsed']),
+        accelLast: _d(m['accelLast']),
+        oilKmLeft: _d(m['oilKmLeft']),
+      );
+}
+
+class DailyEntry {
+  const DailyEntry(this.day, this.km, this.liters, this.seconds);
+
+  final DateTime day;
+  final double km;
+  final double liters;
+  final double seconds;
+}
+
+class TripEntry {
+  const TripEntry({
+    required this.start,
+    required this.end,
+    required this.km,
+    required this.liters,
+    required this.maxSpeed,
+    required this.seconds,
+  });
+
+  final DateTime start;
+  final DateTime end;
+  final double km;
+  final double liters;
+  final double maxSpeed;
+
+  /// Engine running time.
+  final double seconds;
+}
+
+class FuelEntry {
+  const FuelEntry({
+    required this.id,
+    required this.ts,
+    required this.odo,
+    required this.liters,
+    required this.price,
+    required this.full,
+    this.real,
+    this.computed,
+  });
+
+  final int id;
+  final DateTime ts;
+  final double odo;
+  final double liters;
+
+  /// Sum per liter.
+  final double price;
+  final bool full;
+
+  /// L/100 km between full refuels: real (by liters filled) and computed (by OBD).
+  final double? real;
+  final double? computed;
+}
+
+class FuelStats {
+  const FuelStats(this.m);
+
+  final Map<Object?, Object?> m;
+
+  double get monthCost => _d(m['monthCost']) ?? 0;
+  double get monthLiters => _d(m['monthLiters']) ?? 0;
+  double get monthKm => _d(m['monthKm']) ?? 0;
+  double? get costPerKm => _d(m['costPerKm']);
+  double? get lastReal => _d(m['lastReal']);
+  double? get lastComputed => _d(m['lastComputed']);
+  double? get suggestedVe => _d(m['suggestedVe']);
+  double get ve => _d(m['ve']) ?? 0.8;
+}
+
+class ServiceEntry {
+  const ServiceEntry(this.m);
+
+  final Map<Object?, Object?> m;
+
+  String get key => m['key'] as String;
+  String get name => m['name'] as String;
+  int get intervalKm => (m['intervalKm'] as num).toInt();
+  int get intervalMonths => (m['intervalMonths'] as num).toInt();
+  double? get lastOdo => _d(m['lastOdo']);
+  DateTime? get lastDate =>
+      m['lastTs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['lastTs'] as num).toInt());
+  double? get kmLeft => _d(m['kmLeft']);
+  int? get daysLeft => (m['daysLeft'] as num?)?.toInt();
+}
+
+class AccelRun {
+  const AccelRun(this.ts, this.seconds);
+
+  final DateTime ts;
+  final double seconds;
+}
+
+class CarSettings {
+  const CarSettings(this.m);
+
+  final Map<Object?, Object?> m;
+
+  double get ve => _d(m['ve']) ?? 0.8;
+
+  /// 13 or 14 (rim size).
+  int get tire => (m['tire'] as num?)?.toInt() ?? 13;
+  int get limitCity => (m['limitCity'] as num?)?.toInt() ?? 70;
+  int get limitHighway => (m['limitHighway'] as num?)?.toInt() ?? 100;
+
+  /// 'city' | 'highway'
+  String get limitMode => m['limitMode'] as String? ?? 'city';
+  int get tolerance => (m['tolerance'] as num?)?.toInt() ?? 5;
+  /// Fuel price, sum per liter (0 = not set). Updated by every refuel with a price.
+  double get fuelPrice => _d(m['fuelPrice']) ?? 0;
+  int get activeLimit => limitMode == 'highway' ? limitHighway : limitCity;
+}
+
+/// Logbook calls (TripRecorder.kt via car_launcher/log).
+class LogApi {
+  LogApi._();
+
+  static const _ch = MethodChannel('car_launcher/log');
+
+  static Future<List<Map<Object?, Object?>>> _list(String method, [Map<String, Object?>? args]) async =>
+      (await _ch.invokeListMethod<Map<Object?, Object?>>(method, args)) ?? const [];
+
+  static DateTime _ts(Object? v) => DateTime.fromMillisecondsSinceEpoch((v as num).toInt());
+
+  static Future<LiveLog> summary() async =>
+      LiveLog.fromMap(await _ch.invokeMapMethod<Object?, Object?>('summary') ?? const {});
+
+  static Future<CarSettings> settings() async =>
+      CarSettings(await _ch.invokeMapMethod<Object?, Object?>('settings') ?? const {});
+
+  static Future<void> setSetting(String key, Object value) =>
+      _ch.invokeMethod('setSetting', {'key': key, 'value': value});
+
+  static Future<void> setOdometer(double km) => _ch.invokeMethod('setOdometer', {'km': km});
+
+  static Future<void> addFuel({required double liters, required double price, required bool full}) =>
+      _ch.invokeMethod('addFuel', {'liters': liters, 'price': price, 'full': full});
+
+  static Future<void> deleteFuel(int id) => _ch.invokeMethod('deleteFuel', {'id': id});
+
+  static Future<List<FuelEntry>> fuelList() async => [
+        for (final m in await _list('fuelList'))
+          FuelEntry(
+            id: (m['id'] as num).toInt(),
+            ts: _ts(m['ts']),
+            odo: _d(m['odo']) ?? 0,
+            liters: _d(m['liters']) ?? 0,
+            price: _d(m['price']) ?? 0,
+            full: m['full'] as bool? ?? false,
+            real: _d(m['real']),
+            computed: _d(m['computed']),
+          ),
+      ];
+
+  static Future<FuelStats> fuelStats() async =>
+      FuelStats(await _ch.invokeMapMethod<Object?, Object?>('fuelStats') ?? const {});
+
+  static Future<List<ServiceEntry>> serviceList() async =>
+      [for (final m in await _list('serviceList')) ServiceEntry(m)];
+
+  static Future<void> serviceDone(String key, {double? odo}) =>
+      _ch.invokeMethod('serviceDone', {'key': key, 'odo': odo});
+
+  static Future<void> setServiceInterval(String key, int km, int months) =>
+      _ch.invokeMethod('setServiceInterval', {'key': key, 'km': km, 'months': months});
+
+  static Future<List<DailyEntry>> dailyList(int days) async => [
+        for (final m in await _list('dailyList', {'days': days}))
+          DailyEntry(
+            DateTime.parse(m['day'] as String),
+            _d(m['km']) ?? 0,
+            _d(m['liters']) ?? 0,
+            _d(m['seconds']) ?? 0,
+          ),
+      ];
+
+  static Future<List<TripEntry>> tripList(int limit) async => [
+        for (final m in await _list('tripList', {'limit': limit}))
+          TripEntry(
+            start: _ts(m['start']),
+            end: _ts(m['end']),
+            km: _d(m['km']) ?? 0,
+            liters: _d(m['liters']) ?? 0,
+            maxSpeed: _d(m['maxSpeed']) ?? 0,
+            seconds: _d(m['seconds']) ?? 0,
+          ),
+      ];
+
+  /// (best 0-100, best 0-60, 0-100 runs newest first)
+  static Future<List<HealthDay>> healthHistory(int days) async => [
+        for (final m in await _list('healthHistory', {'days': days}))
+          HealthDay(
+            DateTime.parse(m['day'] as String),
+            {
+              for (final e in m.entries)
+                if (e.key != 'day' && e.value != null) e.key as String: (e.value as num).toDouble(),
+            },
+          ),
+      ];
+
+  static Future<(double?, double?, List<AccelRun>)> accel() async {
+    final m = await _ch.invokeMapMethod<Object?, Object?>('accelList') ?? const {};
+    final runs = [
+      for (final r in (m['runs100'] as List?) ?? const [])
+        AccelRun(_ts((r as Map)['ts']), _d(r['seconds']) ?? 0),
+    ];
+    return (_d(m['best100']), _d(m['best60']), runs);
+  }
+}
+
+class BtDevice {
+  const BtDevice(this.name, this.address);
+
+  final String name;
+  final String address;
+
+  /// Typical ELM327 clone names.
+  bool get looksLikeObd {
+    final n = name.toUpperCase();
+    return n.contains('OBD') || n.contains('ELM') || n.contains('V-LINK') || n.contains('VLINK');
+  }
+}
+
 /// Platform channels to the Kotlin side (MainActivity.kt).
 class NativeBridge {
   NativeBridge._();
@@ -60,6 +555,9 @@ class NativeBridge {
   static const _mediaState = EventChannel('car_launcher/media_state');
   static const _system = MethodChannel('car_launcher/system');
   static const _ignition = EventChannel('car_launcher/ignition');
+  static const _obd = MethodChannel('car_launcher/obd');
+  static const _obdState = EventChannel('car_launcher/obd_state');
+  static const _voice = EventChannel('car_launcher/voice');
 
   // Media commands
   static Future<void> play() => _media.invokeMethod('play');
@@ -101,12 +599,35 @@ class NativeBridge {
         );
       });
 
+  // OBD (ELM327)
+  static Stream<ObdState> obdStates() => _obdState
+      .receiveBroadcastStream()
+      .map((event) => ObdState.fromMap(Map<Object?, Object?>.from(event as Map)));
+
+  static Future<List<BtDevice>> obdPairedDevices() async {
+    final list = await _obd.invokeListMethod<Map<Object?, Object?>>('pairedDevices') ?? const [];
+    return [
+      for (final m in list) BtDevice(m['name'] as String? ?? '', m['address'] as String? ?? ''),
+    ];
+  }
+
+  static Future<void> obdSelectDevice(BtDevice device) =>
+      _obd.invokeMethod('selectDevice', {'address': device.address, 'name': device.name});
+  static Future<void> obdConnect() => _obd.invokeMethod('connect');
+  static Future<void> obdDisconnect() => _obd.invokeMethod('disconnect');
+  static Future<void> obdReadDtc() => _obd.invokeMethod('readDtc');
+  static Future<void> obdClearDtc() => _obd.invokeMethod('clearDtc');
+  static Future<void> obdRequestPermission() => _obd.invokeMethod('requestPermission');
+  static Future<void> openBluetoothSettings() => _obd.invokeMethod('openBluetoothSettings');
+
   // System
   static Future<bool> hasNotificationAccess() => _bool('hasNotificationAccess');
   static Future<bool> hasOverlayPermission() => _bool('hasOverlayPermission');
   static Future<bool> isDefaultLauncher() => _bool('isDefaultLauncher');
   static Future<bool> isIgnoringBatteryOptimizations() =>
       _bool('isIgnoringBatteryOptimizations');
+  static Future<bool> isDeviceAdmin() => _bool('isDeviceAdmin');
+  static Future<void> requestDeviceAdmin() => _system.invokeMethod('requestDeviceAdmin');
 
   static Future<void> openNotificationAccessSettings() =>
       _system.invokeMethod('openNotificationAccessSettings');
@@ -127,6 +648,14 @@ class NativeBridge {
   static Future<bool> openDialer() => _bool('openDialer');
   static Future<bool> launchApp(String packageName) async =>
       await _system.invokeMethod<bool>('launchApp', {'package': packageName}) ?? false;
+
+  /// Voice prompt (VoiceActivity) over the current screen.
+  static Future<void> startVoice() => _system.invokeMethod('startVoice');
+  static Future<bool> voiceFloating() => _bool('voiceFloating');
+  static Future<void> setVoiceFloating(bool on) => _system.invokeMethod('setVoiceFloating', {'on': on});
+
+  /// Launcher page requested by a voice command (0 = home … 4 = journal).
+  static Stream<int> voicePages() => _voice.receiveBroadcastStream().map((e) => (e as num).toInt());
 
   static Future<bool> _bool(String method) async =>
       await _system.invokeMethod<bool>(method) ?? false;
