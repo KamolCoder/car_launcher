@@ -49,7 +49,7 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 2) {
         writableDatabase.execSQL(
             "INSERT INTO health (day, ${cols.joinToString(", ")}) VALUES (?${", ?".repeat(cols.size)}) " +
                 "ON CONFLICT(day) DO UPDATE SET " + cols.joinToString(", ") { "$it = excluded.$it" },
-            arrayOf<Any>(day) + cols.map { values[it]!! }.toTypedArray(),
+            (listOf<Any>(day) + cols.map { values[it]!! }).toTypedArray(),
         )
     }
 
