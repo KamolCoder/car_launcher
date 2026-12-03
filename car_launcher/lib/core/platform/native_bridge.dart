@@ -654,6 +654,15 @@ class NativeBridge {
   static Future<bool> voiceFloating() => _bool('voiceFloating');
   static Future<void> setVoiceFloating(bool on) => _system.invokeMethod('setVoiceFloating', {'on': on});
 
+  /// Wake word «Привет, машина»: {enabled, model: none|downloading|ready|error, progress, error, listening, mic, label}.
+  static Future<Map<String, dynamic>> wakeState() async {
+    final m = await _system.invokeMapMethod<String, dynamic>('wakeState');
+    return m ?? const {};
+  }
+
+  static Future<void> setWakeEnabled(bool on) => _system.invokeMethod('setWakeEnabled', {'on': on});
+  static Future<void> downloadWakeModel() => _system.invokeMethod('downloadWakeModel');
+
   /// Launcher page requested by a voice command (0 = home … 4 = journal).
   static Stream<int> voicePages() => _voice.receiveBroadcastStream().map((e) => (e as num).toInt());
 

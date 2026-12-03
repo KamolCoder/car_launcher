@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
@@ -326,6 +328,8 @@ class _VoiceTile extends StatefulWidget {
 
 class _VoiceTileState extends State<_VoiceTile> {
   bool? _floating;
+  Map<String, dynamic> _wake = const {};
+  Timer? _poll;
 
   @override
   void initState() {
@@ -333,6 +337,38 @@ class _VoiceTileState extends State<_VoiceTile> {
     NativeBridge.voiceFloating().then((v) {
       if (mounted) setState(() => _floating = v);
     });
+    _refreshWake();
+    // Download progress / listening state change in the background: poll while the tile is visible.
+    _poll = Timer.periodic(const Duration(seconds: 1), (_) => _refreshWake());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshWake() async {
+    final w = await NativeBridge.wakeState();
+    if (mounted) setState(() => _wake = w);
+  }
+
+  String get _wakeStatus {
+    final enabled = _wake['enabled'] == true;
+    switch (_wake['model']) {
+      case 'downloading':
+        return 'Скачиваю русскую модель… ${_wake['progress'] ?? 0} %';
+      case 'error':
+        return 'Не удалось скачать модель: ${_wake['error'] ?? ''}';
+      case 'ready':
+        if (!enabled) return 'Модель скачана. Включите, чтобы запускать голос без кнопки';
+        if (_wake['mic'] != true) return 'Нет доступа к микрофону';
+        return _wake['listening'] == true
+            ? 'Слушаю. Скажите «${_wake['label'] ?? 'Привет, машина'}», затем команду'
+            : 'Включено. Слушает при включённом зажигании';
+      default:
+        return 'Работает без интернета. При включении скачается модель ~45 МБ (один раз, лучше по Wi-Fi)';
+    }
   }
 
   @override
@@ -370,6 +406,59 @@ class _VoiceTileState extends State<_VoiceTile> {
               ),
             ],
           ),
+          const Divider(height: 20, color: AppColors.glassBorder),
+          Row(
+            children: [
+              Icon(
+                Icons.record_voice_over_rounded,
+                size: 26,
+                color: _wake['listening'] == true ? AppColors.ok : AppColors.accent,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Слово-активатор «${_wake['label'] ?? 'Привет, машина'}»',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _wakeStatus,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.3,
+                        color: _wake['model'] == 'error' ? AppColors.error : AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_wake['model'] == 'error')
+                TextButton(
+                  onPressed: () async {
+                    await NativeBridge.downloadWakeModel();
+                    await _refreshWake();
+                  },
+                  child: const Text('Повторить', style: TextStyle(fontSize: 15)),
+                ),
+              Switch(
+                value: _wake['enabled'] == true,
+                onChanged: _wake.isEmpty
+                    ? null
+                    : (v) async {
+                        await NativeBridge.setWakeEnabled(v);
+                        await _refreshWake();
+                      },
+              ),
+            ],
+          ),
+          if (_wake['model'] == 'downloading')
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: LinearProgressIndicator(value: ((_wake['progress'] as num?) ?? 0) / 100),
+            ),
           const SizedBox(height: 8),
           const Text(
             'Команды: «следующий трек», «назад», «пауза», «играй», «включи ютуб», «навигатор», '

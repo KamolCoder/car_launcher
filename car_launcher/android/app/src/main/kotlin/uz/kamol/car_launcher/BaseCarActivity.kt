@@ -71,6 +71,7 @@ abstract class BaseCarActivity : FlutterActivity() {
         ObdManager.refresh() // Bluetooth permission may have just been granted
         applyScreenFlags(CarState.ignitionOn)
         AppVisibility.setLauncherVisible(true)
+        WakeWord.ensureRunning(this) // a microphone service may only start while we are in the foreground
     }
 
     override fun onPause() {
@@ -306,6 +307,20 @@ abstract class BaseCarActivity : FlutterActivity() {
                     VoiceActivity.start(ctx)
                     result.success(null)
                 }
+                "wakeState" -> result.success(WakeWord.state(ctx))
+                "setWakeEnabled" -> {
+                    val on = call.argument<Boolean>("on") ?: false
+                    if (on && !WakeWord.micGranted(ctx)) {
+                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 42)
+                    }
+                    if (on) WakeWord.download(ctx)
+                    WakeWord.setEnabled(ctx, on)
+                    result.success(null)
+                }
+                "downloadWakeModel" -> {
+                    WakeWord.download(ctx)
+                    result.success(null)
+                }
                 "voiceFloating" -> result.success(FloatingMic.isEnabled(ctx))
                 "setVoiceFloating" -> {
                     FloatingMic.setEnabled(ctx, call.argument<Boolean>("on") ?: true)
@@ -320,6 +335,7 @@ abstract class BaseCarActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_BLUETOOTH) ObdManager.refresh()
+        if (requestCode == 42) WakeWord.ensureRunning(this) // microphone for the wake word
     }
 
     /** Ignition ON -> keep screen on. OFF -> system screen timeout turns it off. */

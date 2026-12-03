@@ -44,6 +44,24 @@ jobs:
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 29/' app/android/app/build.gradle.kts
           grep -n "minSdk" app/android/app/build.gradle.kts
 
+      - name: Add Vosk (offline wake word)
+        run: |
+          cp car_launcher/android/app/proguard-rules.pro app/android/app/proguard-rules.pro
+          python3 - <<'PY'
+          p = "app/android/app/build.gradle.kts"
+          s = open(p).read()
+          assert "        release {\n" in s
+          s = s.replace("        release {\n", '        release {\n            proguardFiles("proguard-rules.pro")\n', 1)
+          s += """
+          dependencies {
+              implementation("net.java.dev.jna:jna:5.13.0@aar")
+              implementation("com.alphacephei:vosk-android:0.3.47@aar")
+          }
+          """
+          open(p, "w").write(s)
+          PY
+          tail -n 12 app/android/app/build.gradle.kts
+
       - name: Permanent release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
