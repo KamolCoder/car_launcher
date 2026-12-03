@@ -18,17 +18,14 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -36,11 +33,12 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -219,15 +217,9 @@ class RadarService : Service(), LocationListener {
     private var lastBearing: Float? = null
     private var lastBearingAt = 0L
 
-    // Current target and what was already said about it
     private var target: RadarCam? = null
-    private var announced = false
-    private var overSpoken = false
-
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var focus: AudioFocusRequest? = null
     private var banner: RadarBanner? = null
+    private var knock: KnockPlayer? = null
 
     private val ignitionListener: (Boolean) -> Unit = { handler.post { updateGps() } }
     private val visibilityListener: () -> Unit = { handler.post { banner?.refreshVisibility() } }
@@ -243,24 +235,7 @@ class RadarService : Service(), LocationListener {
         RadarDb.load(this)
         locationManager = getSystemService(LocationManager::class.java)
         banner = RadarBanner(this)
-        tts = TextToSpeech(applicationContext) { code ->
-            if (code == TextToSpeech.SUCCESS) {
-                tts?.setLanguage(Locale("ru", "RU"))
-                tts?.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) = abandonFocus()
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) = abandonFocus()
-                })
-                ttsReady = true
-            }
-        }
+        knock = KnockPlayer(handler)
         CarState.addListener(ignitionListener)
         AppVisibility.addListener(visibilityListener)
         updateGps()
@@ -278,10 +253,8 @@ class RadarService : Service(), LocationListener {
         stopGps()
         banner?.hide()
         banner = null
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
-        abandonFocus()
+        knock?.release()
+        knock = null
         state = mapOf("active" to false)
         super.onDestroy()
     }
@@ -401,20 +374,19 @@ class RadarService : Service(), LocationListener {
 
         if (bestD > alertM) {
             banner?.hide()
+            knock?.stop()
             return
         }
         banner?.show(cam, bestD, limit, over)
+        // Within the limit: silence. Above it: soft knocks until the speed drops, faster as the camera gets closer.
         val sound = cam.measuresSpeed || RadarSettings.cameras(this) == RadarSettings.CAMERAS_SOUND
-        if (!announced) {
-            announced = true
-            if (over && sound) {
-                overSpoken = true
-                warn(cam, bestD, limit)
-            }
-        } else if (over && sound && !overSpoken) {
-            overSpoken = true
-            warn(cam, bestD, limit)
-        }
+        if (over && sound) knock?.start(intervalFor(bestD, alertM)) else knock?.stop()
+    }
+
+    /** 1.5 s between knocks at the warning distance down to 0.8 s in the last 150 m. */
+    private fun intervalFor(distanceM: Double, alertM: Double): Long {
+        val t = ((distanceM - 150) / (alertM - 150)).coerceIn(0.0, 1.0)
+        return (800 + t * 700).toLong()
     }
 
     /** Relative bearing -180..180 (negative = to the left) for the card's arrow. */
@@ -427,47 +399,10 @@ class RadarService : Service(), LocationListener {
 
     private fun setTarget(cam: RadarCam?) {
         target = cam
-        announced = false
-        overSpoken = false
-        if (cam == null) banner?.hide()
-    }
-
-    private fun warn(cam: RadarCam, distanceM: Double, limit: Int) {
-        val meters = ((distanceM / 50).roundToInt() * 50).coerceAtLeast(50)
-        val what = if (cam.measuresSpeed) "Радар" else "Камера"
-        try {
-            ToneGenerator(AudioManager.STREAM_MUSIC, 90).apply {
-                startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
-                handler.postDelayed({ release() }, 600)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Tone failed", e)
+        if (cam == null) {
+            banner?.hide()
+            knock?.stop()
         }
-        if (!ttsReady) return
-        requestFocus()
-        handler.postDelayed({
-            tts?.speak("$what, $meters метров. Ограничение $limit", TextToSpeech.QUEUE_FLUSH, null, "radar")
-        }, 350)
-    }
-
-    private fun requestFocus() {
-        val am = getSystemService(AudioManager::class.java) ?: return
-        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build(),
-            )
-            .build()
-        focus = req
-        am.requestAudioFocus(req)
-    }
-
-    private fun abandonFocus() {
-        val req = focus ?: return
-        focus = null
-        getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(req)
     }
 
     private fun startInForeground(): Boolean {
@@ -598,5 +533,92 @@ class RadarBanner(private val context: Context) {
         view = null
         title = null
         subtitle = null
+    }
+}
+
+/**
+ * Soft double knock «тук-тук» (synthesized: 600 Hz + a little 1.2 kHz, 2 ms attack, ~12 ms decay),
+ * repeated every [intervalMs] while started. Quiet, short, no beeping; music keeps playing.
+ */
+class KnockPlayer(private val handler: Handler) {
+    private val sampleRate = 44_100
+    private var track: AudioTrack? = null
+    private var intervalMs = 1500L
+    private var running = false
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!running) return
+            play()
+            handler.postDelayed(this, intervalMs)
+        }
+    }
+
+    private fun buildTrack(): AudioTrack? = try {
+        val knockLen = (0.045 * sampleRate).toInt()
+        val gap = (0.11 * sampleRate).toInt()
+        val pcm = ShortArray(knockLen * 2 + gap)
+        fun knockAt(offset: Int) {
+            for (i in 0 until knockLen) {
+                val t = i.toDouble() / sampleRate
+                val env = minOf(1.0, t / 0.002) * exp(-t / 0.012)
+                val v = (sin(2 * PI * 600 * t) + 0.3 * sin(2 * PI * 1200 * t)) / 1.3 * env * 0.4
+                pcm[offset + i] = (v * Short.MAX_VALUE).toInt().toShort()
+            }
+        }
+        knockAt(0)
+        knockAt(knockLen + gap)
+        AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build(),
+            )
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(pcm.size * 2)
+            .build()
+            .also { it.write(pcm, 0, pcm.size) }
+    } catch (e: Exception) {
+        Log.w("KnockPlayer", "Cannot create AudioTrack", e)
+        null
+    }
+
+    private fun play() {
+        val t = track ?: buildTrack().also { track = it } ?: return
+        try {
+            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            t.reloadStaticData()
+            t.play()
+        } catch (e: Exception) {
+            Log.w("KnockPlayer", "play failed", e)
+        }
+    }
+
+    /** Starts knocking (first knock right away) or just updates the interval if already running. */
+    fun start(intervalMs: Long) {
+        this.intervalMs = intervalMs
+        if (running) return
+        running = true
+        handler.post(tick)
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        handler.removeCallbacks(tick)
+    }
+
+    fun release() {
+        stop()
+        track?.release()
+        track = null
     }
 }
