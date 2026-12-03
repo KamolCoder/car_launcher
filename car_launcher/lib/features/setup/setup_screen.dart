@@ -365,6 +365,29 @@ class _VoiceTileState extends State<_VoiceTile> {
     if (mounted) setState(() => _wake = w);
   }
 
+  Future<void> _editPhrase() async {
+    final phrase = await showDialog<String>(
+      context: context,
+      builder: (_) => _WakePhraseDialog(initial: (_wake['label'] as String?) ?? 'Привет, машина'),
+    );
+    if (phrase == null || !mounted) return;
+    final r = await NativeBridge.setWakePhrase(phrase);
+    if (!mounted) return;
+    final missing = ((r['missing'] as List?) ?? const []).cast<Object?>().join(', ');
+    final String text;
+    if (r['ok'] != true) {
+      text = 'Модель не знает слово «$missing» — выберите другое';
+    } else if (r['checked'] != true) {
+      text = 'Сохранено: «${r['label']}». Проверка словаря будет доступна после скачивания модели';
+    } else {
+      text = 'Сохранено: «${r['label']}»';
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text, style: const TextStyle(fontSize: 16))),
+    );
+    await _refreshWake();
+  }
+
   String get _wakeStatus {
     final enabled = _wake['enabled'] == true;
     switch (_wake['model']) {
@@ -447,6 +470,10 @@ class _VoiceTileState extends State<_VoiceTile> {
                   ],
                 ),
               ),
+              TextButton(
+                onPressed: _wake.isEmpty ? null : _editPhrase,
+                child: const Text('Изменить', style: TextStyle(fontSize: 15)),
+              ),
               if (_wake['model'] == 'error')
                 TextButton(
                   onPressed: () async {
@@ -491,6 +518,79 @@ class _VoiceTileState extends State<_VoiceTile> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Wake phrase input with hints; returns the entered text.
+class _WakePhraseDialog extends StatefulWidget {
+  const _WakePhraseDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_WakePhraseDialog> createState() => _WakePhraseDialogState();
+}
+
+class _WakePhraseDialogState extends State<_WakePhraseDialog> {
+  late final _controller = TextEditingController(text: widget.initial);
+
+  static const _suggestions = ['Привет, машина', 'Слушай, машина', 'Окей, машина', 'Привет, спарк', 'Эй, водитель'];
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final words = _controller.text.trim().split(RegExp(r'[\s,]+')).where((w) => w.isNotEmpty).length;
+    return AlertDialog(
+      title: const Text('Слово-активатор', style: TextStyle(fontSize: 20)),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              style: const TextStyle(fontSize: 18),
+              decoration: const InputDecoration(hintText: 'Например: Привет, спарк'),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (v) => Navigator.of(context).pop(v),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              words == 1
+                  ? 'Одно слово срабатывает случайно в разговоре и от музыки — лучше 2–3 слова'
+                  : 'Лучше 2–3 обычных слова. Редкие слова и имена модель может не знать — это проверится при сохранении',
+              style: TextStyle(fontSize: 13, color: words == 1 ? AppColors.warning : AppColors.textSecondary),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final s in _suggestions)
+                  ActionChip(
+                    label: Text(s, style: const TextStyle(fontSize: 14)),
+                    onPressed: () => setState(() => _controller.text = s),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Отмена')),
+        FilledButton(
+          onPressed: _controller.text.trim().isEmpty ? null : () => Navigator.of(context).pop(_controller.text),
+          child: const Text('Сохранить'),
+        ),
+      ],
     );
   }
 }

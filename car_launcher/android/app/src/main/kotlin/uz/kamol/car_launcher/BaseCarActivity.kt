@@ -328,6 +328,7 @@ abstract class BaseCarActivity : FlutterActivity() {
                     WakeWord.setEnabled(ctx, on)
                     result.success(null)
                 }
+                "setWakePhrase" -> WakeWord.setPhrase(ctx, call.argument<String>("phrase") ?: "") { result.success(it) }
                 "downloadWakeModel" -> {
                     WakeWord.download(ctx)
                     result.success(null)

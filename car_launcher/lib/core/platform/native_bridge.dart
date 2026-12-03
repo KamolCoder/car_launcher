@@ -680,6 +680,10 @@ class NativeBridge {
   static Future<void> setWakeEnabled(bool on) => _system.invokeMethod('setWakeEnabled', {'on': on});
   static Future<void> downloadWakeModel() => _system.invokeMethod('downloadWakeModel');
 
+  /// Sets the wake phrase; returns {ok, phrase, label, missing: [words unknown to the model], checked}.
+  static Future<Map<String, dynamic>> setWakePhrase(String phrase) async =>
+      await _system.invokeMapMethod<String, dynamic>('setWakePhrase', {'phrase': phrase}) ?? const {};
+
   /// Launcher page requested by a voice command (0 = home … 4 = journal).
   static Stream<int> voicePages() => _voice.receiveBroadcastStream().map((e) => (e as num).toInt());
 

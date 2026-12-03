@@ -31,15 +31,14 @@ import java.util.zip.ZipInputStream
 import kotlin.concurrent.thread
 
 /**
- * Wake word «Привет, машина» → VoiceActivity, fully offline (Vosk, small Russian model ~45 MB,
+ * Wake phrase (default «Привет, машина», user-defined in Settings) → VoiceActivity, fully offline (Vosk, small Russian model ~45 MB,
  * downloaded once from alphacephei.com). The recognizer runs with a tiny grammar, so it only
  * decides between the wake phrases and "[unk]" — cheap enough to listen all the time.
  */
 object WakeWord {
     private const val TAG = "WakeWord"
-    const val LABEL = "Привет, машина"
-    private val PHRASES = listOf("привет машина", "слушай машина")
-    val GRAMMAR: String = JSONArray(PHRASES + "[unk]").toString()
+    private const val DEFAULT_PHRASE = "привет машина"
+    private const val KEY_PHRASE = "wake_phrase"
 
     private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
     private const val PREFS = "voice"
@@ -54,7 +53,85 @@ object WakeWord {
     @Volatile var listening = false
         internal set
 
-    fun matches(text: String) = PHRASES.any { text.contains(it) }
+    /** Set by the running service: the phrase changed, restart the recognizer with the new grammar. */
+    @Volatile var onPhraseChanged: (() -> Unit)? = null
+
+    /** Lower case, ё → е, letters/digits only, single spaces: "Эй, Спарк!" → "эй спарк". */
+    fun normalize(text: String): String =
+        text.lowercase(java.util.Locale("ru")).replace('ё', 'е')
+            .replace(Regex("[^\\p{L}\\p{Nd}]+"), " ").trim()
+
+    fun phrase(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PHRASE, null) ?: DEFAULT_PHRASE
+
+    /** The default phrase also accepts «слушай, машина». */
+    private fun phrases(context: Context): List<String> {
+        val p = phrase(context)
+        return if (p == DEFAULT_PHRASE) listOf(DEFAULT_PHRASE, "слушай машина") else listOf(p)
+    }
+
+    fun grammar(context: Context): String = JSONArray(phrases(context) + "[unk]").toString()
+
+    fun matches(context: Context, text: String) = phrases(context).any { text.contains(it) }
+
+    /** "эй спарк" → "Эй, спарк" for the UI. */
+    fun label(context: Context): String {
+        val words = phrase(context).split(' ')
+        val text = if (words.size == 2) "${words[0]}, ${words[1]}" else words.joinToString(" ")
+        return text.replaceFirstChar { it.titlecase() }
+    }
+
+    /**
+     * Checks the words against the model vocabulary and saves the phrase if all are known.
+     * Result: {ok, phrase, label, missing: [...], checked} — checked = false when the model isn't downloaded
+     * (or this Vosk build can't look words up): the phrase is then saved without a check.
+     */
+    fun setPhrase(context: Context, raw: String, done: (Map<String, Any?>) -> Unit) {
+        val app = context.applicationContext
+        val main = Handler(Looper.getMainLooper())
+        val p = normalize(raw).ifEmpty { DEFAULT_PHRASE }
+        thread(name = "wake-phrase") {
+            var checked = false
+            var missing = emptyList<String>()
+            if (modelReady(app)) {
+                try {
+                    Model(modelDir(app).absolutePath).use { model ->
+                        val found = p.split(' ').associateWith { findWord(model, it) }
+                        if (found.values.none { it == null }) {
+                            checked = true
+                            missing = found.filterValues { it == false }.keys.toList()
+                        }
+                    }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Vocabulary check failed", e)
+                }
+            }
+            val ok = missing.isEmpty()
+            if (ok) {
+                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_PHRASE, p).apply()
+            }
+            main.post {
+                if (ok) onPhraseChanged?.invoke()
+                done(
+                    mapOf(
+                        "ok" to ok,
+                        "phrase" to p,
+                        "label" to label(app),
+                        "missing" to missing,
+                        "checked" to checked,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** vosk_model_find_word via reflection (not exposed by every vosk-android version): true/false, null = unknown. */
+    private fun findWord(model: Model, word: String): Boolean? {
+        val method = LibVosk::class.java.methods.firstOrNull { it.name == "vosk_model_find_word" } ?: return null
+        val arg: Any = if (method.parameterTypes.firstOrNull()?.isInstance(model) == true) model else model.pointer
+        val id = (method.invoke(null, arg, word) as? Number)?.toInt() ?: return null
+        return id >= 0
+    }
 
     fun modelDir(context: Context) = File(context.filesDir, "vosk-ru")
     fun modelReady(context: Context) = File(modelDir(context), ".ready").exists()
@@ -82,7 +159,8 @@ object WakeWord {
         "error" to error,
         "listening" to listening,
         "mic" to micGranted(context),
-        "label" to LABEL,
+        "label" to label(context),
+        "phrase" to phrase(context),
     )
 
     /**
@@ -204,6 +282,10 @@ class WakeWordService : Service(), RecognitionListener {
         }
         CarState.addListener(ignitionListener)
         AppVisibility.addListener(visibilityListener)
+        WakeWord.onPhraseChanged = {
+            stopListening()
+            update()
+        }
         val dir = WakeWord.modelDir(this).absolutePath
         thread(name = "vosk-load") {
             try {
@@ -233,6 +315,7 @@ class WakeWordService : Service(), RecognitionListener {
         handler.removeCallbacksAndMessages(null)
         CarState.removeListener(ignitionListener)
         AppVisibility.removeListener(visibilityListener)
+        WakeWord.onPhraseChanged = null
         stopListening()
         model?.close()
         model = null
@@ -258,7 +341,7 @@ class WakeWordService : Service(), RecognitionListener {
     private fun startListening() {
         val m = model ?: return
         try {
-            val rec = Recognizer(m, SAMPLE_RATE, WakeWord.GRAMMAR)
+            val rec = Recognizer(m, SAMPLE_RATE, WakeWord.grammar(this))
             val s = SpeechService(rec, SAMPLE_RATE)
             recognizer = rec
             speech = s
@@ -295,7 +378,7 @@ class WakeWordService : Service(), RecognitionListener {
         } catch (e: Exception) {
             return
         }
-        if (text.isBlank() || !WakeWord.matches(text)) return
+        if (text.isBlank() || !WakeWord.matches(this, text)) return
         Log.i(TAG, "Wake phrase: $text")
         // Free the mic first, then open the prompt; listening resumes after it closes (voiceActive -> false).
         stopListening()
@@ -332,7 +415,7 @@ class WakeWordService : Service(), RecognitionListener {
         )
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Car Launcher")
-            .setContentText("Слушаю «${WakeWord.LABEL}»")
+            .setContentText("Слушаю «${WakeWord.label(this)}»")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setContentIntent(openApp)
