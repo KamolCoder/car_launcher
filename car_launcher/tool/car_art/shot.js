@@ -1,0 +1,12 @@
+const { chromium } = require('playwright');
+(async()=>{const b=await chromium.launch();
+const p=await b.newPage({viewport:{width:960,height:590},deviceScaleFactor:2});
+const fs=require('fs');const svg=fs.readFileSync(process.argv[2],'utf8');
+await p.setContent(`<html><body style="margin:0;background:transparent">${svg}</body></html>`);
+await p.screenshot({path:'spark.png',omitBackground:true});
+await p.setContent(`<html><body style="margin:0;background:#0B1220">${svg}</body></html>`);
+await p.screenshot({path:'dark.png'});
+const img=fs.readFileSync('crop.png').toString('base64');
+await p.setContent(`<html><body style="margin:0;position:relative"><img src="data:image/png;base64,${img}" style="position:absolute;top:-20px;left:0;width:960px;height:620px"><div style="position:absolute;top:0;left:0;opacity:.5">${svg}</div></body></html>`);
+await p.screenshot({path:'overlay.png'});
+await b.close();})();
