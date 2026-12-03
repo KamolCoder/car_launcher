@@ -442,7 +442,14 @@ class _FuelTab extends ConsumerWidget {
                 children: [
                   FilledButton.icon(
                     onPressed: () async {
-                      if (await showDialog<bool>(context: context, builder: (_) => const _FuelDialog()) == true) {
+                      final settings = await LogApi.settings();
+                      if (!context.mounted) return;
+                      final saved = await showDialog<bool>(
+                        context: context,
+                        builder: (_) => _FuelDialog(price: settings.fuelPrice),
+                      );
+                      if (saved == true) {
+                        ref.invalidate(carSettingsProvider); // price may have changed
                         reload();
                       }
                     },
@@ -547,8 +554,8 @@ class _FuelTab extends ConsumerWidget {
                                   width: 110,
                                   child: Text(_date(f.ts), style: const TextStyle(fontSize: 20, color: AppColors.textPrimary)),
                                 ),
-                                _Stat(value: f.liters.toStringAsFixed(1), unit: 'л'),
                                 _Stat(value: formatKm(f.liters * f.price), unit: 'сум'),
+                                _Stat(value: f.liters.toStringAsFixed(1), unit: 'л'),
                                 _Stat(value: formatKm(f.odo), unit: 'км'),
                                 _Stat(value: f.real == null ? (f.full ? 'полный' : 'долив') : f.real!.toStringAsFixed(1), unit: f.real == null ? '' : 'л/100км'),
                               ],
@@ -583,64 +590,95 @@ class _KeyValue extends StatelessWidget {
       );
 }
 
+/// Refuel by amount paid: pick or type the sum, liters = sum / price.
 class _FuelDialog extends StatefulWidget {
-  const _FuelDialog();
+  const _FuelDialog({required this.price});
+
+  /// Default price per liter from settings (0 = not set).
+  final double price;
 
   @override
   State<_FuelDialog> createState() => _FuelDialogState();
 }
 
 class _FuelDialogState extends State<_FuelDialog> {
-  final _liters = TextEditingController();
-  final _price = TextEditingController();
-  bool _full = true;
+  static const _presets = [50000.0, 100000.0, 150000.0, 200000.0];
+
+  final _sumCtl = TextEditingController();
+  late final _priceCtl = TextEditingController(text: widget.price > 0 ? widget.price.round().toString() : '');
+  bool _full = false;
 
   @override
   void dispose() {
-    _liters.dispose();
-    _price.dispose();
+    _sumCtl.dispose();
+    _priceCtl.dispose();
     super.dispose();
   }
 
   double? _num(TextEditingController c) => double.tryParse(c.text.replaceAll(',', '.').replaceAll(' ', ''));
 
+  void _pick(double sum) => setState(() => _sumCtl.text = sum.round().toString());
+
   @override
   Widget build(BuildContext context) {
-    final liters = _num(_liters);
-    final price = _num(_price);
+    final sum = _num(_sumCtl);
+    final price = _num(_priceCtl);
+    final liters = sum != null && price != null && sum > 0 && price > 0 ? sum / price : null;
+
     return AlertDialog(
       title: const Text('Заправка', style: TextStyle(fontSize: 26)),
       content: SizedBox(
-        width: 460,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _numberField(_liters, 'Литры', autofocus: true),
-            const SizedBox(height: 16),
-            _numberField(_price, 'Цена за литр, сум'),
-            const SizedBox(height: 12),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _full,
-              onChanged: (v) => setState(() => _full = v),
-              title: const Text('Полный бак', style: TextStyle(fontSize: 20)),
-              subtitle: const Text('Нужно для расчёта реального расхода', style: TextStyle(fontSize: 15)),
-            ),
-            if (liters != null && price != null)
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final p in _presets)
+                    ChoiceChip(
+                      label: Text(formatKm(p), style: const TextStyle(fontSize: 22, fontFeatures: _tabular)),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      selected: sum == p,
+                      onSelected: (_) => _pick(p),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _numberField(_sumCtl, 'Сумма, сум', autofocus: widget.price > 0),
+              const SizedBox(height: 16),
+              _numberField(_priceCtl, 'Цена за литр, сум', autofocus: widget.price <= 0),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _full,
+                onChanged: (v) => setState(() => _full = v),
+                title: const Text('До полного бака', style: TextStyle(fontSize: 20)),
+                subtitle: const Text('Иногда заливайте до полного — так считается реальный расход', style: TextStyle(fontSize: 15)),
+              ),
+              const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
-                child: Text('Итого: ${_sum(liters * price)}', style: const TextStyle(fontSize: 20, color: AppColors.accent)),
+                child: Text(
+                  liters == null
+                      ? (price == null || price <= 0 ? 'Укажите цену за литр' : 'Выберите сумму')
+                      : '${formatKm(sum!)} / ${formatKm(price!)} = ${liters.toStringAsFixed(1)} л',
+                  style: TextStyle(fontSize: 22, color: liters == null ? AppColors.textSecondary : AppColors.accent),
+                ),
               ),
-          ],
+            ],
+          ),
         ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Отмена', style: TextStyle(fontSize: 20))),
         FilledButton(
-          onPressed: liters == null || liters <= 0
+          onPressed: liters == null || liters > 60
               ? null
               : () async {
-                  await LogApi.addFuel(liters: liters, price: price ?? 0, full: _full);
+                  await LogApi.addFuel(liters: liters, price: price!, full: _full);
                   if (context.mounted) Navigator.of(context).pop(true);
                 },
           child: const Text('Сохранить', style: TextStyle(fontSize: 20)),
@@ -652,8 +690,8 @@ class _FuelDialogState extends State<_FuelDialog> {
   Widget _numberField(TextEditingController c, String label, {bool autofocus = false}) => TextField(
         controller: c,
         autofocus: autofocus,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        style: const TextStyle(fontSize: 24),
+        keyboardType: const TextInputType.number,
+        style: const TextStyle(fontSize: 24, fontFeatures: _tabular),
         decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
         onChanged: (_) => setState(() {}),
       );

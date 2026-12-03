@@ -131,6 +131,7 @@ object TripRecorder {
         "limitHighway" to prefs.getInt("limit_highway", 100),
         "limitMode" to prefs.getString("limit_mode", "city"),
         "tolerance" to prefs.getInt("tolerance", 5),
+        "fuelPrice" to prefs.getFloat("fuel_price", 0f).toDouble(),
     )
 
     @Synchronized
@@ -143,6 +144,7 @@ object TripRecorder {
             "limitHighway" -> e.putInt("limit_highway", (value as Number).toInt())
             "limitMode" -> e.putString("limit_mode", value as String)
             "tolerance" -> e.putInt("tolerance", (value as Number).toInt())
+            "fuelPrice" -> e.putFloat("fuel_price", (value as Number).toFloat().coerceAtLeast(0f))
         }
         e.apply()
     }
@@ -368,6 +370,8 @@ object TripRecorder {
     fun addFuel(liters: Double, price: Double, full: Boolean) {
         flush(System.currentTimeMillis())
         db.addFuel(System.currentTimeMillis(), odometer, liters, price, full, totalFuel)
+        // The price paid at this station becomes the default for the next refuel
+        if (price > 0) prefs.edit().putFloat("fuel_price", price.toFloat()).apply()
         fuelCache = null
     }
 

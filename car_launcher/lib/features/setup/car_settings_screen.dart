@@ -59,6 +59,19 @@ class CarSettingsScreen extends ConsumerWidget {
               ),
             ),
             _Row(
+              title: 'Цена бензина',
+              subtitle: 'Сум за литр. При заправке вводится только сумма — литры считаются сами. '
+                  'Цена из последней заправки запоминается',
+              trailing: Text(
+                s.fuelPrice > 0 ? '${formatKm(s.fuelPrice)} сум/л' : '—',
+                style: const TextStyle(fontSize: 24, fontFeatures: AppText.tabular),
+              ),
+              onTap: () async {
+                final price = await askNumber(context, 'Цена бензина, сум/л', initial: s.fuelPrice > 0 ? s.fuelPrice : null);
+                if (price != null && price > 0) await _set(ref, 'fuelPrice', price);
+              },
+            ),
+            _Row(
               title: 'Лимит в городе',
               subtitle: 'Красная подсветка экрана при превышении',
               trailing: _Stepper(value: s.limitCity, step: 10, onChanged: (v) => _set(ref, 'limitCity', v)),

@@ -296,6 +296,8 @@ class CarSettings {
   /// 'city' | 'highway'
   String get limitMode => m['limitMode'] as String? ?? 'city';
   int get tolerance => (m['tolerance'] as num?)?.toInt() ?? 5;
+  /// Fuel price, sum per liter (0 = not set). Updated by every refuel with a price.
+  double get fuelPrice => _d(m['fuelPrice']) ?? 0;
   int get activeLimit => limitMode == 'highway' ? limitHighway : limitCity;
 }
 

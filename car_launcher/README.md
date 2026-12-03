@@ -78,6 +78,8 @@ Runs in the background service together with OBD, so nothing is lost while the s
 - Trip = ignition cycle (< 0.1 km dropped). Daily totals flushed every 30 s.
 - Refuels: real L/100 km between full tanks vs computed; VE suggestion `VE · real / computed`;
   fuel left = 35 L − computed since last full + partial fills; range = left / (L per km since full).
+- Refuel by amount paid: pick 50/100/150/200k or type the sum; liters = sum / price. Price is set in
+  Автомобиль and remembered from the last refuel.
 - Service: owner's manual intervals (oil 7 500 km / 6 months for severe conditions), editable.
 - 0-100 / 0-60: auto, start at standstill, crossing times interpolated between speed samples.
 - Gear (5MT): `i = rpm · C · 0.06 / (v · 3.905)`, closest of 3.539 / 1.864 / 1.242 / 0.974 / 0.781 within 10 %.
