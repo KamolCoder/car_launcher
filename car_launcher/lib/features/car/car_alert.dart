@@ -7,7 +7,7 @@ enum CarAlert { normal, warning, critical }
 
 /// Overall car state from live OBD values; drives the accent / glow color.
 /// Coolant: >= 105 °C critical, >= 101 °C warning.
-/// Voltage out of range -> warning (see [voltageBad]).
+/// Voltage out of range or Check Engine on -> warning (see [voltageBad]).
 CarAlert carAlert(ObdState obd) {
   if (!obd.connected) return CarAlert.normal;
   final v = obd.values;
@@ -16,6 +16,8 @@ CarAlert carAlert(ObdState obd) {
   if (coolant != null && coolant >= 105) return CarAlert.critical;
   if (coolant != null && coolant >= 101) return CarAlert.warning;
   if (voltageBad(v)) return CarAlert.warning;
+  if ((v['monitor'] ?? 0) >= 128) return CarAlert.warning; // MIL on
+  if (obd.dtc.stored?.isNotEmpty ?? false) return CarAlert.warning;
   return CarAlert.normal;
 }
 

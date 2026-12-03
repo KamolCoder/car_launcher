@@ -54,6 +54,7 @@ object ObdManager {
         Pid(0x0D, "speed", true) { d -> a(d)?.toDouble() },
         Pid(0x0B, "map", true) { d -> a(d)?.toDouble() },                     // kPa
         Pid(0x10, "maf", true) { d -> ab(d)?.let { it / 100.0 } },           // g/s
+        Pid(0x14, "o2", true) { d -> a(d)?.let { it / 200.0 } },              // V, bank 1 sensor 1
         Pid(0x11, "throttle", false) { d -> a(d)?.let { it * 100.0 / 255 } }, // %
         Pid(0x04, "load", false) { d -> a(d)?.let { it * 100.0 / 255 } },     // %
         Pid(0x05, "coolant", false) { d -> a(d)?.let { it - 40.0 } },         // °C
@@ -61,7 +62,13 @@ object ObdManager {
         Pid(0x0E, "timing", false) { d -> a(d)?.let { it / 2.0 - 64 } },      // ° before TDC
         Pid(0x2F, "fuel", false) { d -> a(d)?.let { it * 100.0 / 255 } },     // %
         Pid(0x31, "distClear", false) { d -> ab(d)?.toDouble() },             // km since DTC clear
+        Pid(0x06, "stft", false) { d -> a(d)?.let { (it - 128) * 100.0 / 128 } }, // %, bank 1
+        Pid(0x07, "ltft", false) { d -> a(d)?.let { (it - 128) * 100.0 / 128 } }, // %, bank 1
+        Pid(0x01, "monitor", false) { d -> a(d)?.toDouble() },                // bit 7 = MIL, bits 0-6 = DTC count
+        Pid(0x03, "fuelSys", false) { d -> a(d)?.toDouble() },                // 1 open cold, 2 closed, 4 open load...
     )
+
+    private const val DTC_INTERVAL_MS = 5 * 60_000L
 
     /** ECU did not answer at all (wrong protocol / ignition off). */
     private class EcuException(message: String) : IOException(message)
@@ -89,6 +96,18 @@ object ObdManager {
     private var socket: BluetoothSocket? = null
 
     private val listeners = mutableSetOf<(Map<String, Any?>) -> Unit>()
+
+    // --- trouble codes (guarded by this)
+    private var dtcStored: List<String>? = null
+    private var dtcPending: List<String>? = null
+    private var dtcTs = 0L
+    private var dtcMessage: String? = null
+
+    @Volatile
+    private var dtcReadRequested = false
+
+    @Volatile
+    private var dtcClearRequested = false
 
     // ---------------------------------------------------------------- public API
 
@@ -136,6 +155,16 @@ object ObdManager {
         stop()
     }
 
+    /** Re-read stored/pending codes on the next poll cycle. */
+    fun readDtc() {
+        dtcReadRequested = true
+    }
+
+    /** Mode 04 on the next poll cycle; refused while the car is moving. Result in snapshot()["dtc"]["message"]. */
+    fun clearDtc() {
+        dtcClearRequested = true
+    }
+
     @SuppressLint("MissingPermission")
     fun pairedDevices(): List<Map<String, String>> {
         val ctx = appContext ?: return emptyList()
@@ -179,6 +208,13 @@ object ObdManager {
             "values" to HashMap(values),
             "hasPermission" to (ctx?.let { hasPermission(it) } ?: false),
             "log" to TripRecorder.liveSnapshot(),
+            "health" to HealthMonitor.snapshot(),
+            "dtc" to mapOf(
+                "stored" to dtcStored?.let { ArrayList(it) },
+                "pending" to dtcPending?.let { ArrayList(it) },
+                "ts" to if (dtcTs == 0L) null else dtcTs,
+                "message" to dtcMessage,
+            ),
         )
     }
 
@@ -278,7 +314,7 @@ object ObdManager {
         if (supported.isEmpty()) throw EcuException("ЭБУ не ответил на 0100. Зажигание включено?")
 
         // "A6" = auto-detected protocol 6 -> remember "6", next time ATSP6 directly
-        val number = elm.send("ATDPN").trim().removePrefix("A").take(1)
+        val number = lines(elm.send("ATDPN")).firstOrNull().orEmpty().removePrefix("A").take(1)
         if (number.isNotEmpty() && number != "0") prefs.edit().putString(KEY_PROTOCOL, number).apply()
         val description = lines(elm.send("ATDP")).firstOrNull()?.removePrefix("AUTO, ")
 
@@ -289,20 +325,44 @@ object ObdManager {
             setStatus(Status.CONNECTED, null)
         }
         TripRecorder.onObdConnected()
+        HealthMonitor.onSessionStart()
         publish()
         Log.i(TAG, "Connected: $version, $description, PIDs=${supported.joinToString { "%02X".format(it) }}")
 
-        poll(gen, elm, supported)
+        // ISO 15765 (CAN) = protocols 6..9, A..C: mode 03 replies carry a code-count byte
+        poll(gen, elm, supported, can = number.isNotEmpty() && number[0] in "6789ABC")
     }
 
-    private fun poll(gen: Int, elm: Elm, supported: List<Int>) {
+    private fun poll(gen: Int, elm: Elm, supported: List<Int>, can: Boolean) {
         val fast = PIDS.filter { it.fast && it.pid in supported }
         // null = ATRV (battery voltage measured by the adapter on OBD pin 16)
         val slow: List<Pid?> = PIDS.filter { !it.fast && it.pid in supported } + listOf(null)
         var slowIndex = 0
         var timeoutsInRow = 0
+        var lastDtcRead = 0L
 
         while (isActive(gen)) {
+            if (dtcClearRequested) {
+                dtcClearRequested = false
+                clearCodes(elm)
+                lastDtcRead = 0L
+            }
+            if (dtcReadRequested || System.currentTimeMillis() - lastDtcRead > DTC_INTERVAL_MS) {
+                dtcReadRequested = false
+                lastDtcRead = System.currentTimeMillis()
+                try {
+                    val stored = readCodes(elm, 0x03, can)
+                    val pending = readCodes(elm, 0x07, can)
+                    synchronized(this) {
+                        dtcStored = stored
+                        dtcPending = pending
+                        dtcTs = lastDtcRead
+                    }
+                    publish()
+                } catch (e: ElmTimeout) {
+                    Log.w(TAG, "DTC read timeout")
+                }
+            }
             val cycle = fast + slow[slowIndex]
             slowIndex = (slowIndex + 1) % slow.size
             val update = HashMap<String, Double>()
@@ -330,6 +390,7 @@ object ObdManager {
                     HashMap(values)
                 }
                 TripRecorder.onSample(current, speedTs)
+                HealthMonitor.onSample(current)
                 publish()
             }
             if (fast.isEmpty()) Thread.sleep(200)
@@ -372,6 +433,70 @@ object ObdManager {
         if (ECU_ERRORS.any { upper.contains(it) }) throw EcuException("ЭБУ: ${lines(raw).joinToString(" ")}")
         return null
     }
+
+    /**
+     * Mode 03 (stored) / 07 (pending). Reply "43 ..." / "47 ...":
+     *  CAN: count byte, then 2 bytes per code; multi-frame lines come as "0:...", "1:..." after a length line.
+     *  Others: 3 codes (6 bytes) per line, zero padded.
+     */
+    private fun readCodes(elm: Elm, mode: Int, can: Boolean): List<String> {
+        val raw = elm.send("%02X".format(mode), 5_000L)
+        val prefix = "%02X".format(0x40 + mode)
+        val frames = mutableListOf<String>()
+        val multi = StringBuilder()
+        for (line in lines(raw)) {
+            val hex = line.replace(" ", "").uppercase()
+            val m = MULTI_FRAME.find(hex)
+            when {
+                m != null -> multi.append(m.groupValues[1])
+                hex.length <= 3 -> Unit // multi-frame byte count
+                else -> frames.add(hex)
+            }
+        }
+        if (multi.isNotEmpty()) frames.add(multi.toString())
+
+        val codes = LinkedHashSet<String>()
+        for (f in frames) {
+            if (!f.startsWith(prefix)) continue
+            var body = f.substring(prefix.length)
+            if (can) {
+                val n = body.take(2).toIntOrNull(16) ?: continue
+                body = body.drop(2).take(n * 4)
+            } else {
+                body = body.take(12)
+            }
+            for (i in 0 until body.length / 4) {
+                decodeDtc(body.substring(i * 4, i * 4 + 4))?.let(codes::add)
+            }
+        }
+        return codes.toList()
+    }
+
+    /** "0133" -> "P0133": bits 7-6 of the first byte = P/C/B/U. */
+    private fun decodeDtc(hex: String): String? {
+        val v = hex.toIntOrNull(16) ?: return null
+        if (v == 0) return null
+        val letter = "PCBU"[(v shr 14) and 3]
+        return letter + ((v shr 12) and 3) + "%03X".format(v and 0xFFF)
+    }
+
+    private fun clearCodes(elm: Elm) {
+        val speed = synchronized(this) { values["speed"] }
+        val message = if (speed != null && speed >= 1) {
+            "Сброс ошибок — только на стоящей машине"
+        } else {
+            val ok = try {
+                lines(elm.send("04", 5_000L)).any { it.replace(" ", "").startsWith("44") }
+            } catch (e: ElmTimeout) {
+                false
+            }
+            if (ok) "Ошибки сброшены" else "ЭБУ не принял сброс (заглушите мотор, зажигание оставьте)"
+        }
+        synchronized(this) { dtcMessage = message }
+        publish()
+    }
+
+    private val MULTI_FRAME = Regex("^[0-9A-F]:([0-9A-F]+)$")
 
     private fun readVoltage(elm: Elm): Double? =
         lines(elm.send("ATRV")).firstOrNull()?.removeSuffix("V")?.trim()?.toDoubleOrNull()
@@ -480,6 +605,10 @@ object ObdManager {
         protocol = null
         supportedPids = emptyList()
         values.clear()
+        dtcStored = null
+        dtcPending = null
+        dtcTs = 0L
+        dtcMessage = null
     }
 
     private fun publish() {

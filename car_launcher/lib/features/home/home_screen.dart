@@ -9,6 +9,7 @@ import '../../core/widgets/app_background.dart';
 import '../../core/widgets/panel.dart';
 import '../car/car_alert.dart';
 import '../dock/dock.dart';
+import '../health/health_page.dart';
 import '../journal/journal_page.dart';
 import '../music/music_panel.dart';
 import '../obd/obd_dashboard.dart';
@@ -70,7 +71,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   void _openJournal(int tab) {
     journalTab.value = tab;
-    _goToPage(2);
+    _goToPage(3);
   }
 
   void _goToPage(int page) => _pages.animateToPage(
@@ -136,6 +137,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                           Expanded(child: ObdDashboard(compact: compact)),
                                         ],
                                       ),
+                                      _titled(compact, gap, const HealthPage()),
                                       const JournalPage(),
                                     ],
                                   ),
@@ -157,6 +159,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       ),
     );
   }
+
+  /// Page with the status bar on top.
+  Widget _titled(bool compact, double gap, Widget child) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StatusBar(compact: compact),
+          SizedBox(height: gap),
+          Expanded(child: child),
+        ],
+      );
 
   /// Full screen: music | car | speed, small widgets below.
   Widget _wideHome(double gap) => Column(

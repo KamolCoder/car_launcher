@@ -165,6 +165,14 @@ abstract class BaseCarActivity : FlutterActivity() {
                     ObdManager.disconnect()
                     result.success(null)
                 }
+                "readDtc" -> {
+                    ObdManager.readDtc()
+                    result.success(null)
+                }
+                "clearDtc" -> {
+                    ObdManager.clearDtc()
+                    result.success(null)
+                }
                 "requestPermission" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), REQUEST_BLUETOOTH)
@@ -223,6 +231,7 @@ abstract class BaseCarActivity : FlutterActivity() {
                     "dailyList" -> result.success(TripRecorder.dailyList(call.argument<Number>("days")?.toInt() ?: 30))
                     "tripList" -> result.success(TripRecorder.tripList(call.argument<Number>("limit")?.toInt() ?: 50))
                     "accelList" -> result.success(TripRecorder.accelList())
+                    "healthHistory" -> result.success(HealthMonitor.history(call.argument<Number>("days")?.toInt() ?: 90))
                     else -> result.notImplemented()
                 }
                 // Push fresh counters (odometer, fuel left...) to the UI even without OBD traffic

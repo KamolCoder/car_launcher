@@ -1,0 +1,648 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/platform/native_bridge.dart';
+import '../../core/providers.dart';
+import '../../core/theme.dart';
+import '../../core/widgets/arc_gauge.dart';
+import '../../core/widgets/panel.dart';
+import 'dtc_codes.dart';
+import 'health_rules.dart';
+
+/// "Состояние авто": health index, live readings vs norms, trouble codes, trends.
+class HealthPage extends ConsumerStatefulWidget {
+  const HealthPage({super.key});
+
+  @override
+  ConsumerState<HealthPage> createState() => _HealthPageState();
+}
+
+class _HealthPageState extends ConsumerState<HealthPage> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final obd = ref.watch(obdStateProvider).when(
+          data: (v) => v,
+          loading: () => ObdState.unknown,
+          error: (_, __) => ObdState.unknown,
+        );
+    final report = evaluateHealth(obd);
+
+    final right = Panel(
+      padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(_tab == 0 ? 'ПАРАМЕТРЫ' : 'ТРЕНДЫ', style: AppText.label),
+              const Spacer(),
+              SegmentedButton<int>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('Сейчас', style: TextStyle(fontSize: 18))),
+                  ButtonSegment(value: 1, label: Text('Тренды', style: TextStyle(fontSize: 18))),
+                ],
+                selected: {_tab},
+                onSelectionChanged: (s) => setState(() => _tab = s.first),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Expanded(child: _tab == 0 ? _ReadingsList(report: report) : const _Trends()),
+        ],
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (box.maxWidth < 900) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(height: 200, child: _IndexPanel(report: report, horizontal: true)),
+              const SizedBox(height: 14),
+              Expanded(child: right),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: math.min(420, box.maxWidth * 0.34),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 5, child: _IndexPanel(report: report)),
+                  const SizedBox(height: 20),
+                  Expanded(flex: 6, child: _DtcPanel(dtc: obd.dtc, connected: obd.connected)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 20),
+            Expanded(child: right),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ------------------------------------------------------------------ index
+
+class _IndexPanel extends StatelessWidget {
+  const _IndexPanel({required this.report, this.horizontal = false});
+
+  final HealthReport report;
+  final bool horizontal;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = report.index == null ? AppColors.textTertiary : healthColor(report.status);
+    final note = !report.connected
+        ? 'Подключите OBD-адаптер'
+        : report.idleReady
+            ? '${report.problems.length} замечаний'
+            : 'Для полной оценки прогрейте мотор и постойте на холостом ~1 мин';
+
+    final ring = AspectRatio(
+      aspectRatio: 1,
+      child: ArcGauge(
+        fraction: (report.index ?? 0) / 100,
+        color: color,
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(report.index?.toString() ?? '—', style: AppText.display.copyWith(fontSize: 84, color: color)),
+                const SizedBox(height: 4),
+                Text(report.grade, style: const TextStyle(fontSize: 22, color: AppColors.textPrimary)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final caption = Column(
+      crossAxisAlignment: horizontal ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text('СОСТОЯНИЕ АВТО', style: AppText.label),
+        const SizedBox(height: 6),
+        Text(
+          note,
+          textAlign: horizontal ? TextAlign.start : TextAlign.center,
+          style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.3),
+        ),
+      ],
+    );
+
+    return Panel(
+      glow: report.status == HealthStatus.bad ? AppColors.error : null,
+      padding: const EdgeInsets.all(20),
+      child: horizontal
+          ? Row(children: [ring, const SizedBox(width: 24), Expanded(child: caption)])
+          : Column(children: [Expanded(child: Center(child: ring)), const SizedBox(height: 10), caption]),
+    );
+  }
+}
+
+// ------------------------------------------------------------------ readings
+
+class _ReadingsList extends StatelessWidget {
+  const _ReadingsList({required this.report});
+
+  final HealthReport report;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!report.connected) {
+      return const _Empty('Нет связи с ЭБУ.\nПодключите ELM327 и включите зажигание.');
+    }
+    // Problems first, then the rest in the original order
+    final items = [...report.problems, ...report.items.where((i) => !report.problems.contains(i))];
+    return ListView.separated(
+      itemCount: items.length,
+      separatorBuilder: (_, __) => const Divider(height: 1, color: AppColors.glassBorder),
+      itemBuilder: (context, i) => _ReadingTile(item: items[i]),
+    );
+  }
+}
+
+class _ReadingTile extends StatelessWidget {
+  const _ReadingTile({required this.item});
+
+  final HealthItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = healthColor(item.status);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                margin: const EdgeInsets.only(top: 8, right: 14),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: color,
+                  boxShadow: [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 8)],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.title, style: const TextStyle(fontSize: 20, color: AppColors.textPrimary)),
+                    if (item.hint != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          item.hint!,
+                          style: TextStyle(
+                            fontSize: 15,
+                            height: 1.3,
+                            color: item.status == HealthStatus.ok ? AppColors.textSecondary : color,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    item.value,
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w500,
+                      fontFeatures: AppText.tabular,
+                      color: item.status == HealthStatus.ok || item.status == HealthStatus.unknown
+                          ? AppColors.textPrimary
+                          : color,
+                    ),
+                  ),
+                  Text('норма ${item.norm}', style: const TextStyle(fontSize: 14, color: AppColors.textTertiary)),
+                ],
+              ),
+            ],
+          ),
+          if (item.bar?.value != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 26, top: 10),
+              child: SizedBox(height: 14, child: CustomPaint(painter: _NormBarPainter(item.bar!))),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Track with amber and green zones and a marker at the value.
+class _NormBarPainter extends CustomPainter {
+  _NormBarPainter(this.bar);
+
+  final HealthBar bar;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double x(double v) => ((v - bar.min) / (bar.max - bar.min)).clamp(0.0, 1.0) * size.width;
+    final cy = size.height / 2;
+    const h = 6.0;
+    RRect zone(double a, double b) =>
+        RRect.fromLTRBR(x(a), cy - h / 2, x(b), cy + h / 2, const Radius.circular(h / 2));
+
+    canvas
+      ..drawRRect(zone(bar.min, bar.max), Paint()..color = AppColors.error.withValues(alpha: 0.28))
+      ..drawRRect(zone(bar.warnLo, bar.warnHi), Paint()..color = AppColors.warning.withValues(alpha: 0.45))
+      ..drawRRect(zone(bar.okLo, bar.okHi), Paint()..color = AppColors.ok.withValues(alpha: 0.7));
+
+    final v = bar.value!;
+    final c = healthColor(bar.status(v));
+    final p = Offset(x(v), cy);
+    canvas
+      ..drawCircle(p, 8, Paint()..color = c.withValues(alpha: 0.5)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4))
+      ..drawCircle(p, 6, Paint()..color = Colors.white)
+      ..drawCircle(p, 3.5, Paint()..color = c);
+  }
+
+  @override
+  bool shouldRepaint(_NormBarPainter old) => old.bar.value != bar.value;
+}
+
+// ------------------------------------------------------------------ trouble codes
+
+class _DtcPanel extends StatelessWidget {
+  const _DtcPanel({required this.dtc, required this.connected});
+
+  final DtcState dtc;
+  final bool connected;
+
+  Future<void> _clear(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Сбросить ошибки?', style: TextStyle(fontSize: 24)),
+        content: const SizedBox(
+          width: 480,
+          child: Text(
+            'Коды будут стёрты, Check Engine погаснет.\n\n'
+            '• Машина должна стоять; лучше заглушить мотор, зажигание оставить.\n'
+            '• Если причина не устранена — ошибка вернётся.\n'
+            '• ЭБУ также сбросит обучение (коррекции топлива, ХХ) — первые поездки мотор может работать чуть иначе.',
+            style: TextStyle(fontSize: 18, height: 1.4),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Отмена', style: TextStyle(fontSize: 20))),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Сбросить', style: TextStyle(fontSize: 20)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await NativeBridge.obdClearDtc();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stored = dtc.stored ?? const <String>[];
+    final pending = (dtc.pending ?? const <String>[]).where((c) => !stored.contains(c)).toList();
+    final any = stored.isNotEmpty || pending.isNotEmpty;
+
+    final Widget body;
+    if (!connected) {
+      body = const _Empty('Нет связи с ЭБУ');
+    } else if (dtc.stored == null) {
+      body = const _Empty('Читаю коды ошибок…');
+    } else if (!any) {
+      body = const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.verified_rounded, color: AppColors.ok, size: 56),
+            SizedBox(height: 10),
+            Text('Ошибок нет', style: TextStyle(fontSize: 22, color: AppColors.textPrimary)),
+          ],
+        ),
+      );
+    } else {
+      body = ListView(
+        children: [
+          for (final c in stored) _DtcTile(code: c, pending: false),
+          for (final c in pending) _DtcTile(code: c, pending: true),
+        ],
+      );
+    }
+
+    return Panel(
+      glow: stored.isNotEmpty ? AppColors.error : null,
+      padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Text('ОШИБКИ', style: AppText.label),
+              if (dtc.readAt != null) ...[
+                const SizedBox(width: 10),
+                Text(
+                  '${dtc.readAt!.hour.toString().padLeft(2, '0')}:${dtc.readAt!.minute.toString().padLeft(2, '0')}',
+                  style: const TextStyle(fontSize: 14, color: AppColors.textTertiary),
+                ),
+              ],
+              const Spacer(),
+              IconButton(
+                tooltip: 'Прочитать заново',
+                onPressed: connected ? NativeBridge.obdReadDtc : null,
+                icon: const Icon(Icons.refresh_rounded, size: 28),
+              ),
+            ],
+          ),
+          Expanded(child: body),
+          if (dtc.message != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(dtc.message!, style: const TextStyle(fontSize: 15, color: AppColors.accent)),
+            ),
+          if (any)
+            Padding(
+              padding: const EdgeInsets.only(top: 8, right: 8),
+              child: OutlinedButton.icon(
+                onPressed: () => _clear(context),
+                icon: const Icon(Icons.delete_sweep_rounded),
+                label: const Text('Сбросить ошибки', style: TextStyle(fontSize: 18)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.error,
+                  minimumSize: const Size.fromHeight(52),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DtcTile extends StatelessWidget {
+  const _DtcTile({required this.code, required this.pending});
+
+  final String code;
+  final bool pending;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = pending ? AppColors.warning : AppColors.error;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: color.withValues(alpha: 0.6)),
+            ),
+            child: Text(
+              code,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: color, fontFeatures: AppText.tabular),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(dtcDescription(code), style: const TextStyle(fontSize: 16, height: 1.3, color: AppColors.textPrimary)),
+                if (pending)
+                  const Text('ожидающая', style: TextStyle(fontSize: 13, color: AppColors.warning)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------------ trends
+
+class _Trends extends StatefulWidget {
+  const _Trends();
+
+  @override
+  State<_Trends> createState() => _TrendsState();
+}
+
+class _TrendsState extends State<_Trends> {
+  late final Future<List<HealthDay>> _future = LogApi.healthHistory(90);
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<HealthDay>>(
+      future: _future,
+      builder: (context, snap) {
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        final days = snap.data!;
+        if (days.length < 2) {
+          return const _Empty(
+            'Тренды появятся через несколько дней поездок.\n'
+            'Раз в день на прогретом холостом ходу сохраняются коррекции, обороты, MAP и зарядка.',
+          );
+        }
+        final drift = _ltftDrift(days);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (drift != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  'LTFT за месяц ушёл на ${drift > 0 ? '+' : ''}${drift.toStringAsFixed(1)} % — '
+                  '${drift > 0 ? 'смесь беднеет: начинающийся подсос воздуха, бензонасос, фильтр' : 'смесь богатеет: форсунки, лямбда-зонд'}',
+                  style: const TextStyle(fontSize: 16, color: AppColors.warning),
+                ),
+              ),
+            Expanded(
+              child: GridView.count(
+                crossAxisCount: 2,
+                childAspectRatio: 2.2,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                children: [
+                  _TrendCard(title: 'LTFT, %', days: days, keyName: 'ltft', bar: ltftBar, digits: 1),
+                  _TrendCard(title: 'Обороты ХХ', days: days, keyName: 'idle_rpm', bar: idleRpmBar),
+                  _TrendCard(title: 'MAP на ХХ, кПа', days: days, keyName: 'map', bar: idleMapBar),
+                  _TrendCard(title: 'Зарядка, В', days: days, keyName: 'volt', bar: chargingBar, digits: 2),
+                  _TrendCard(title: 'STFT, %', days: days, keyName: 'stft', bar: stftBar, digits: 1),
+                  _TrendCard(
+                    title: 'Прогрев, мин',
+                    days: days,
+                    keyName: 'warmup',
+                    bar: const HealthBar(min: 0, max: 30, okLo: 0, okHi: 12, warnLo: 0, warnHi: 20),
+                    digits: 1,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Mean LTFT of the last 7 readings minus the first 7 within 30 days; null if < 10 readings or |drift| <= 5.
+  static double? _ltftDrift(List<HealthDay> days) {
+    final from = DateTime.now().subtract(const Duration(days: 30));
+    final values = [
+      for (final d in days)
+        if (d.day.isAfter(from) && d.values['ltft'] != null) d.values['ltft']!,
+    ];
+    if (values.length < 10) return null;
+    double mean(Iterable<double> xs) => xs.reduce((a, b) => a + b) / xs.length;
+    final drift = mean(values.skip(values.length - 7)) - mean(values.take(7));
+    return drift.abs() > 5 ? drift : null;
+  }
+}
+
+class _TrendCard extends StatelessWidget {
+  const _TrendCard({
+    required this.title,
+    required this.days,
+    required this.keyName,
+    required this.bar,
+    this.digits = 0,
+  });
+
+  final String title;
+  final List<HealthDay> days;
+  final String keyName;
+  final HealthBar bar;
+  final int digits;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = [
+      for (final d in days)
+        if (d.values[keyName] != null) (d.day, d.values[keyName]!),
+    ];
+    final last = points.isEmpty ? null : points.last.$2;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        color: AppColors.glass,
+        border: Border.all(color: AppColors.glassBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(title, style: const TextStyle(fontSize: 16, color: AppColors.textSecondary)),
+              const Spacer(),
+              Text(
+                last == null ? '—' : last.toStringAsFixed(digits),
+                style: TextStyle(
+                  fontSize: 22,
+                  fontFeatures: AppText.tabular,
+                  color: last == null ? AppColors.textTertiary : healthColor(bar.status(last)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: points.length < 2
+                ? const Center(child: Text('мало данных', style: TextStyle(fontSize: 15, color: AppColors.textTertiary)))
+                : CustomPaint(painter: _TrendPainter(points, bar), size: Size.infinite),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TrendPainter extends CustomPainter {
+  _TrendPainter(this.points, this.bar);
+
+  final List<(DateTime, double)> points;
+  final HealthBar bar;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final values = points.map((p) => p.$2);
+    // Y range: the norm zone plus the data, a little padding
+    final lo = math.min(bar.okLo, values.reduce(math.min));
+    final hi = math.max(bar.okHi, values.reduce(math.max));
+    final pad = (hi - lo) * 0.15 + 0.01;
+    final yMin = lo - pad;
+    final yMax = hi + pad;
+    final t0 = points.first.$1.millisecondsSinceEpoch.toDouble();
+    final t1 = math.max(points.last.$1.millisecondsSinceEpoch.toDouble(), t0 + 1);
+    Offset at((DateTime, double) p) => Offset(
+          (p.$1.millisecondsSinceEpoch - t0) / (t1 - t0) * size.width,
+          size.height - (p.$2 - yMin) / (yMax - yMin) * size.height,
+        );
+    double y(double v) => size.height - (v - yMin) / (yMax - yMin) * size.height;
+
+    canvas.drawRect(
+      Rect.fromLTRB(0, y(bar.okHi), size.width, y(bar.okLo)),
+      Paint()..color = AppColors.ok.withValues(alpha: 0.10),
+    );
+
+    final path = Path()..moveTo(at(points.first).dx, at(points.first).dy);
+    for (final p in points.skip(1)) {
+      final o = at(p);
+      path.lineTo(o.dx, o.dy);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeJoin = StrokeJoin.round
+        ..color = AppColors.accent,
+    );
+    for (final p in points) {
+      canvas.drawCircle(at(p), 3, Paint()..color = healthColor(bar.status(p.$2)));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TrendPainter old) => old.points != points;
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 18, color: AppColors.textSecondary, height: 1.4),
+        ),
+      );
+}

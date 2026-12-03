@@ -84,3 +84,18 @@ Runs in the background service together with OBD, so nothing is lost while the s
 - 0-100 / 0-60: auto, start at standstill, crossing times interpolated between speed samples.
 - Gear (5MT): `i = rpm · C · 0.06 / (v · 3.905)`, closest of 3.539 / 1.864 / 1.242 / 0.974 / 0.781 within 10 %.
 - Overspeed: red edge glow above limit + tolerance (city 70 / highway 100, +5 by default).
+
+## Состояние авто (car health)
+
+Page 3 in the dock. Extra PIDs: 01 (MIL + DTC count), 03 (fuel system loop), 06/07 (STFT/LTFT bank 1),
+14 (O2 B1S1). Trouble codes: mode 03 / 07 read on connect and every 5 min, mode 04 clear (refused while moving).
+
+- `HealthMonitor.kt` aggregates warm idle (coolant ≥ 80 °C, speed 0, < 1300 rpm, settled 20 s) over the last
+  minute: mean rpm, rpm SD, MAP, STFT, LTFT, load, timing. O2 switches across 0.45 V (0.30/0.60 hysteresis)
+  in closed loop. Warm-up = cold start (< 40 °C) → 80 °C. Charging V = mean with rpm > 600.
+  One row per day in `car.db` table `health` (trends).
+- `health_rules.dart` — norms for B12D2 and the index: 100 − penalties
+  (MIL 20; stored code 10 each ≤ 40; pending 5 ≤ 15; overheat 25; slow warm-up 10; charging 7/15;
+  LTFT 7/15; STFT 3/10; idle rpm 3/7; unstable idle 5; MAP 5/10; O2 5/10; loop fault 10…).
+  85+ Отлично, 70–84 Норма, 50–69 Внимание, < 50 Проверить.
+- `dtc_codes.dart` — Russian descriptions of common P0/P2/U codes, group fallback for the rest.

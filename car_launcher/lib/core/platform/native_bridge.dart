@@ -67,6 +67,8 @@ class ObdState {
     required this.values,
     required this.hasPermission,
     this.log = LiveLog.empty,
+    this.health = HealthData.empty,
+    this.dtc = DtcState.empty,
   });
 
   static const unknown = ObdState(
@@ -99,6 +101,12 @@ class ObdState {
   /// Logbook counters (TripRecorder.liveSnapshot), pushed with every OBD update.
   final LiveLog log;
 
+  /// Engine-health aggregates (HealthMonitor.kt).
+  final HealthData health;
+
+  /// Trouble codes (modes 03 / 07).
+  final DtcState dtc;
+
   bool get connected => status == ObdStatus.connected;
 
   static ObdStatus _status(String? s) => switch (s) {
@@ -127,7 +135,88 @@ class ObdState {
         },
         hasPermission: m['hasPermission'] as bool? ?? false,
         log: LiveLog.fromMap(Map<Object?, Object?>.from((m['log'] as Map?) ?? const {})),
+        health: HealthData.fromMap(Map<Object?, Object?>.from((m['health'] as Map?) ?? const {})),
+        dtc: DtcState.fromMap(Map<Object?, Object?>.from((m['dtc'] as Map?) ?? const {})),
       );
+}
+
+/// See HealthMonitor.snapshot(). Idle values are averages over the last warm-idle minute.
+class HealthData {
+  const HealthData({
+    this.idle = const {},
+    this.idleAgeSec,
+    this.o2PerTen,
+    this.o2Min,
+    this.o2Max,
+    this.warmupMin,
+    this.coolantStart,
+    this.runMin,
+    this.maxCoolant,
+    this.chargingV,
+    this.restingV,
+  });
+
+  static const empty = HealthData();
+
+  /// Keys: rpm, rpmSd, map, stft, ltft, load, timing.
+  final Map<String, double> idle;
+  final double? idleAgeSec;
+  final double? o2PerTen;
+  final double? o2Min;
+  final double? o2Max;
+  final double? warmupMin;
+  final double? coolantStart;
+  final double? runMin;
+  final double? maxCoolant;
+  final double? chargingV;
+  final double? restingV;
+
+  factory HealthData.fromMap(Map<Object?, Object?> m) => HealthData(
+        idle: {
+          for (final e in ((m['idle'] as Map?) ?? const {}).entries) e.key as String: (e.value as num).toDouble(),
+        },
+        idleAgeSec: _d(m['idleAgeSec']),
+        o2PerTen: _d(m['o2PerTen']),
+        o2Min: _d(m['o2Min']),
+        o2Max: _d(m['o2Max']),
+        warmupMin: _d(m['warmupMin']),
+        coolantStart: _d(m['coolantStart']),
+        runMin: _d(m['runMin']),
+        maxCoolant: _d(m['maxCoolant']),
+        chargingV: _d(m['chargingV']),
+        restingV: _d(m['restingV']),
+      );
+}
+
+class DtcState {
+  const DtcState({this.stored, this.pending, this.readAt, this.message});
+
+  static const empty = DtcState();
+
+  /// null = not read yet.
+  final List<String>? stored;
+  final List<String>? pending;
+  final DateTime? readAt;
+
+  /// Result of the last clear request.
+  final String? message;
+
+  factory DtcState.fromMap(Map<Object?, Object?> m) => DtcState(
+        stored: (m['stored'] as List?)?.cast<String>(),
+        pending: (m['pending'] as List?)?.cast<String>(),
+        readAt: m['ts'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['ts'] as num).toInt()),
+        message: m['message'] as String?,
+      );
+}
+
+/// One day of warm-idle readings (CarDb.health).
+class HealthDay {
+  const HealthDay(this.day, this.values);
+
+  final DateTime day;
+
+  /// Keys: ltft, stft, idle_rpm, idle_sd, map, volt, warmup.
+  final Map<String, double> values;
 }
 
 double? _d(Object? v) => (v as num?)?.toDouble();
@@ -377,6 +466,17 @@ class LogApi {
       ];
 
   /// (best 0-100, best 0-60, 0-100 runs newest first)
+  static Future<List<HealthDay>> healthHistory(int days) async => [
+        for (final m in await _list('healthHistory', {'days': days}))
+          HealthDay(
+            DateTime.parse(m['day'] as String),
+            {
+              for (final e in m.entries)
+                if (e.key != 'day' && e.value != null) e.key as String: (e.value as num).toDouble(),
+            },
+          ),
+      ];
+
   static Future<(double?, double?, List<AccelRun>)> accel() async {
     final m = await _ch.invokeMapMethod<Object?, Object?>('accelList') ?? const {};
     final runs = [
@@ -467,6 +567,8 @@ class NativeBridge {
       _obd.invokeMethod('selectDevice', {'address': device.address, 'name': device.name});
   static Future<void> obdConnect() => _obd.invokeMethod('connect');
   static Future<void> obdDisconnect() => _obd.invokeMethod('disconnect');
+  static Future<void> obdReadDtc() => _obd.invokeMethod('readDtc');
+  static Future<void> obdClearDtc() => _obd.invokeMethod('clearDtc');
   static Future<void> obdRequestPermission() => _obd.invokeMethod('requestPermission');
   static Future<void> openBluetoothSettings() => _obd.invokeMethod('openBluetoothSettings');
 

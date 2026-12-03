@@ -11,8 +11,9 @@ import android.database.sqlite.SQLiteOpenHelper
  *  trips: one row per ignition cycle
  *  fuel:  refuels; calc_total = cumulative computed fuel counter at that moment (for real-vs-computed)
  *  accel: 0-60 / 0-100 runs
+ *  health: one row per day, warm-idle readings (trends)
  */
-class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 1) {
+class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE daily (day TEXT PRIMARY KEY, km REAL NOT NULL, liters REAL NOT NULL, seconds REAL NOT NULL)")
@@ -25,9 +26,52 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 1) {
                 "liters REAL NOT NULL, price REAL NOT NULL, full INTEGER NOT NULL, calc_total REAL NOT NULL)",
         )
         db.execSQL("CREATE TABLE accel (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind INTEGER NOT NULL, seconds REAL NOT NULL)")
+        createHealth(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createHealth(db)
+    }
+
+    private fun createHealth(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS health (day TEXT PRIMARY KEY, " +
+                HEALTH_COLUMNS.joinToString(", ") { "$it REAL" } + ")",
+        )
+    }
+
+    // ------------------------------------------------------------ health
+
+    /** Upsert today's readings; null values keep what is already stored. */
+    fun upsertHealth(day: String, values: Map<String, Double?>) {
+        val cols = HEALTH_COLUMNS.filter { values[it] != null }
+        if (cols.isEmpty()) return
+        writableDatabase.execSQL(
+            "INSERT INTO health (day, ${cols.joinToString(", ")}) VALUES (?${", ?".repeat(cols.size)}) " +
+                "ON CONFLICT(day) DO UPDATE SET " + cols.joinToString(", ") { "$it = excluded.$it" },
+            arrayOf<Any>(day) + cols.map { values[it]!! }.toTypedArray(),
+        )
+    }
+
+    fun health(fromDay: String): List<Map<String, Any?>> =
+        readableDatabase.rawQuery(
+            "SELECT day, ${HEALTH_COLUMNS.joinToString(", ")} FROM health WHERE day >= ? ORDER BY day",
+            arrayOf(fromDay),
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val row = HashMap<String, Any?>()
+                    row["day"] = c.getString(0)
+                    HEALTH_COLUMNS.forEachIndexed { i, col -> row[col] = if (c.isNull(i + 1)) null else c.getDouble(i + 1) }
+                    add(row)
+                }
+            }
+        }
+
+    companion object {
+        /** Warm-idle averages: trims %, idle rpm and its spread, MAP kPa, charging V; warm-up minutes. */
+        val HEALTH_COLUMNS = listOf("ltft", "stft", "idle_rpm", "idle_sd", "map", "volt", "warmup")
+    }
 
     // ------------------------------------------------------------ daily
 

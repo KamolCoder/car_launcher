@@ -531,7 +531,11 @@ object TripRecorder {
         "runs60" to db.accel(60, 20),
     )
 
-    private fun day(ts: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ts))
+    /** Shared DB for HealthMonitor (one SQLiteOpenHelper per file). */
+    @Synchronized
+    fun database(): CarDb? = if (initialized) db else null
+
+    fun day(ts: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ts))
 }
 
 /** Chevrolet Spark (UzAuto) data from the owner's manual, section 11. */
