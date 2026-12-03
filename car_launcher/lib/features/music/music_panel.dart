@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -64,19 +65,6 @@ class _MusicContent extends StatelessWidget {
   final MediaState state;
   final bool compact;
 
-  static const _swipeVelocity = 400.0;
-
-  void _onSwipe(DragEndDetails details) {
-    final v = details.primaryVelocity ?? 0;
-    if (v < -_swipeVelocity) {
-      HapticFeedback.lightImpact();
-      NativeBridge.next();
-    } else if (v > _swipeVelocity) {
-      HapticFeedback.lightImpact();
-      NativeBridge.previous();
-    }
-  }
-
   void _onPlayPause() {
     if (state.hasSession) {
       NativeBridge.toggle();
@@ -125,13 +113,7 @@ class _MusicContent extends StatelessWidget {
               const SizedBox(height: 16),
             ],
             // Swipe zone: art + track info (not the slider, to avoid gesture conflicts)
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragEnd: _onSwipe,
-                child: swipeContent,
-              ),
-            ),
+            Expanded(child: _SwipeTrack(child: swipeContent)),
             const SizedBox(height: 12),
             ProgressBar(state: state),
             const SizedBox(height: 4),
@@ -157,6 +139,110 @@ class _MusicContent extends StatelessWidget {
               ],
             ),
           ],
+        );
+      },
+    );
+  }
+}
+
+/// Swipe left = next track, right = previous. The content follows the finger, flies out and comes back
+/// from the other side. Also keeps the launcher PageView from turning pages over the music.
+class _SwipeTrack extends StatefulWidget {
+  const _SwipeTrack({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_SwipeTrack> createState() => _SwipeTrackState();
+}
+
+class _SwipeTrackState extends State<_SwipeTrack> with SingleTickerProviderStateMixin {
+  static const _distance = 90.0;
+  static const _velocity = 500.0;
+
+  late final AnimationController _anim;
+  var _tween = Tween<double>(begin: 0, end: 0);
+  double _dx = 0;
+  double _width = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 220))
+      ..addListener(() => setState(() => _dx = _tween.transform(Curves.easeOutCubic.transform(_anim.value))));
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  /// false if interrupted by a new drag.
+  Future<bool> _animateTo(double target) async {
+    _tween = Tween(begin: _dx, end: target);
+    try {
+      await _anim.forward(from: 0).orCancel;
+      return true;
+    } on TickerCanceled {
+      return false;
+    }
+  }
+
+  Future<void> _onEnd(DragEndDetails d) async {
+    final v = d.primaryVelocity ?? 0;
+    final next = _dx < -_distance || v < -_velocity;
+    final prev = _dx > _distance || v > _velocity;
+    if (!next && !prev) {
+      await _animateTo(0);
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    final dir = next ? -1.0 : 1.0;
+    if (!await _animateTo(dir * _width)) return;
+    if (next) {
+      NativeBridge.next();
+    } else {
+      NativeBridge.previous();
+    }
+    if (!mounted) return;
+    setState(() => _dx = -dir * _width * 0.5);
+    await _animateTo(0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        _width = box.maxWidth;
+        final progress = (_dx.abs() / _width).clamp(0.0, 1.0);
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => _anim.stop(),
+          onHorizontalDragUpdate: (d) => setState(() => _dx += d.delta.dx),
+          onHorizontalDragEnd: _onEnd,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Hint icon on the side the track comes from
+              if (_dx.abs() > 8)
+                Align(
+                  alignment: _dx < 0 ? Alignment.centerRight : Alignment.centerLeft,
+                  child: Opacity(
+                    opacity: (progress * 3).clamp(0.0, 1.0),
+                    child: Icon(
+                      _dx < 0 ? Icons.skip_next_rounded : Icons.skip_previous_rounded,
+                      size: 72,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                ),
+              Transform.translate(
+                offset: Offset(_dx, 0),
+                child: Opacity(opacity: (1 - progress * 1.2).clamp(0.0, 1.0), child: widget.child),
+              ),
+            ],
+          ),
         );
       },
     );

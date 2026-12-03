@@ -8,6 +8,7 @@ import '../../core/widgets/arc_gauge.dart';
 import '../../core/widgets/panel.dart';
 import '../car/car_alert.dart';
 import '../car/car_silhouette.dart';
+import '../obd/gear.dart';
 import '../obd/obd_screen.dart';
 
 /// Number that glides to the new value instead of jumping.
@@ -141,7 +142,9 @@ class SpeedCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final speed = ref.watch(currentSpeedProvider);
-    final rpm = ref.watch(obdValuesProvider)['rpm'];
+    final values = ref.watch(obdValuesProvider);
+    final rpm = values['rpm'];
+    final gear = currentGear(values);
     final kmh = speed.kmh;
 
     return Panel(
@@ -161,9 +164,25 @@ class SpeedCard extends ConsumerWidget {
                 Text(speed.fromGps ? 'КМ/Ч · GPS' : 'КМ/Ч', style: AppText.label),
                 if (rpm != null) ...[
                   const SizedBox(height: 14),
-                  Text(
-                    '${((rpm / 10).round() * 10)} об/мин',
-                    style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        gear == null ? 'N' : '$gear',
+                        style: TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w500,
+                          color: gear == null ? AppColors.textTertiary : AppColors.textPrimary,
+                        ),
+                      ),
+                      if (shouldUpshift(values, gear))
+                        const Icon(Icons.keyboard_double_arrow_up_rounded, size: 28, color: AppColors.ok),
+                      const SizedBox(width: 16),
+                      Text(
+                        '${((rpm / 10).round() * 10)} об/мин',
+                        style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
+                      ),
+                    ],
                   ),
                 ],
               ],

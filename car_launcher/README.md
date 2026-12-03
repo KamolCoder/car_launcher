@@ -99,3 +99,16 @@ Page 3 in the dock. Extra PIDs: 01 (MIL + DTC count), 03 (fuel system loop), 06/
   LTFT 7/15; STFT 3/10; idle rpm 3/7; unstable idle 5; MAP 5/10; O2 5/10; loop fault 10…).
   85+ Отлично, 70–84 Норма, 50–69 Внимание, < 50 Проверить.
 - `dtc_codes.dart` — Russian descriptions of common P0/P2/U codes, group fallback for the rest.
+
+## Home page and driving style
+
+Pages: Главная (big music, big speed + gear, driving-style bar) · Авто (car, weather, logbook cards) ·
+Приборы · Состояние · Журнал. Swipe over the music block changes tracks (left = next); pages are turned
+by swiping elsewhere or with the dock.
+
+`EcoMonitor.kt` — rolling 20 min window, recomputed every 60 s, needs ≥ 2 km:
+- Eco = r ≤ 1.0 → 100 … r ≥ 1.5 → 0, where r = (ΣL / Σkm · 100) / expected(avg speed);
+  expected: 10 km/h 9.0 · 25 → 6.6 · 60 → 4.8 · 90 → 5.2 · 120 → 6.5 L/100 (linear in between).
+- Smooth = 100 − 8·harsh accel/10 km − 8·harsh brake/10 km − 100·share(rpm > 3500);
+  harsh = > +9 / < −11 km/h per second.
+- Score = 0.6·Eco + 0.4·Smooth: < 40 red, 40–70 amber, ≥ 70 green.

@@ -15,6 +15,7 @@ import '../music/music_panel.dart';
 import '../obd/obd_dashboard.dart';
 import '../setup/setup_screen.dart';
 import '../weather/weather.dart';
+import 'eco_bar.dart';
 import 'home_cards.dart';
 import 'overspeed_overlay.dart';
 import 'status_bar.dart';
@@ -71,7 +72,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   void _openJournal(int tab) {
     journalTab.value = tab;
-    _goToPage(3);
+    _goToPage(4);
   }
 
   void _goToPage(int page) => _pages.animateToPage(
@@ -129,6 +130,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                     onPageChanged: (i) => setState(() => _page = i),
                                     children: [
                                       compact ? _compactHome(gap) : _wideHome(gap),
+                                      _titled(compact, gap, _carPage(compact, gap)),
                                       Column(
                                         crossAxisAlignment: CrossAxisAlignment.stretch,
                                         children: [
@@ -170,45 +172,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         ],
       );
 
-  /// Full screen: music | car | speed, small widgets below.
+  /// Full screen: big music | big speed + driving style.
   Widget _wideHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const StatusBar(),
           SizedBox(height: gap),
           Expanded(
-            flex: 5,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Expanded(flex: 3, child: MusicPanel()),
+                const Expanded(flex: 11, child: MusicPanel()),
                 SizedBox(width: gap),
-                const Expanded(flex: 4, child: CarStage()),
-                SizedBox(width: gap),
-                const Expanded(flex: 3, child: SpeedCard()),
-              ],
-            ),
-          ),
-          SizedBox(height: gap),
-          Expanded(
-            flex: 2,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Expanded(flex: 2, child: Panel(padding: EdgeInsets.all(20), child: WeatherPanel(compact: true))),
-                SizedBox(width: gap),
-                Expanded(child: TodayCard(onTap: () => _openJournal(JournalTabs.mileage))),
-                SizedBox(width: gap),
-                Expanded(child: RefuelCard(onTap: () => _openJournal(JournalTabs.fuel))),
-                SizedBox(width: gap),
-                Expanded(child: OilCard(onTap: () => _openJournal(JournalTabs.service))),
+                Expanded(
+                  flex: 9,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Expanded(child: SpeedCard()),
+                      SizedBox(height: gap),
+                      const EcoBar(),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
         ],
       );
 
-  /// Split screen: music on top, speed + weather below (no car: not enough room).
+  /// Split screen: music on top, speed + driving style below.
   Widget _compactHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -216,14 +209,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           SizedBox(height: gap),
           const Expanded(flex: 3, child: MusicPanel(compact: true)),
           SizedBox(height: gap),
+          const Expanded(flex: 2, child: SpeedCard()),
+          SizedBox(height: gap),
+          const EcoBar(),
+        ],
+      );
+
+  /// "Авто": car with key readings on top; weather and logbook cards below.
+  Widget _carPage(bool compact, double gap) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Expanded(flex: 5, child: Panel(padding: EdgeInsets.all(20), child: CarStage())),
+          SizedBox(height: gap),
           Expanded(
             flex: 2,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Expanded(child: SpeedCard()),
+                Expanded(flex: 2, child: Panel(padding: const EdgeInsets.all(20), child: WeatherPanel(compact: compact))),
                 SizedBox(width: gap),
-                const Expanded(child: Panel(padding: EdgeInsets.all(18), child: WeatherPanel(compact: true))),
+                Expanded(child: TodayCard(onTap: () => _openJournal(JournalTabs.mileage))),
+                SizedBox(width: gap),
+                Expanded(child: RefuelCard(onTap: () => _openJournal(JournalTabs.fuel))),
+                if (!compact) ...[
+                  SizedBox(width: gap),
+                  Expanded(child: OilCard(onTap: () => _openJournal(JournalTabs.service))),
+                ],
               ],
             ),
           ),

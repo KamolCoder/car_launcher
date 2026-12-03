@@ -15,7 +15,7 @@ class SideDock extends StatelessWidget {
     this.dashboard = false,
   });
 
-  /// Current PageView page (0 = home, 1 = instruments, 2 = car health, 3 = journal).
+  /// Current PageView page (0 = home, 1 = car, 2 = instruments, 3 = car health, 4 = journal).
   final int page;
   final ValueChanged<int> onPage;
   final VoidCallback onSettings;
@@ -73,7 +73,7 @@ class SideDock extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, box) {
           // Shrink buttons on short screens (split screen in portrait etc.)
-          final itemCount = 4 + apps.length + 1;
+          final itemCount = 5 + apps.length + 1;
           final size = ((box.maxHeight - 40) / itemCount).clamp(52.0, 72.0);
           return Column(
             children: [
@@ -83,18 +83,23 @@ class SideDock extends StatelessWidget {
                 size: size,
               ),
               _DockButton(
-                item: _DockItem(Icons.speed_rounded, 'Приборы', () => onPage(1)),
+                item: _DockItem(Icons.directions_car_rounded, 'Авто', () => onPage(1)),
                 active: page == 1,
                 size: size,
               ),
               _DockButton(
-                item: _DockItem(Icons.monitor_heart_rounded, 'Состояние', () => onPage(2)),
+                item: _DockItem(Icons.speed_rounded, 'Приборы', () => onPage(2)),
                 active: page == 2,
                 size: size,
               ),
               _DockButton(
-                item: _DockItem(Icons.insights_rounded, 'Журнал', () => onPage(3)),
+                item: _DockItem(Icons.monitor_heart_rounded, 'Состояние', () => onPage(3)),
                 active: page == 3,
+                size: size,
+              ),
+              _DockButton(
+                item: _DockItem(Icons.insights_rounded, 'Журнал', () => onPage(4)),
+                active: page == 4,
                 size: size,
               ),
               const _DockDivider(),

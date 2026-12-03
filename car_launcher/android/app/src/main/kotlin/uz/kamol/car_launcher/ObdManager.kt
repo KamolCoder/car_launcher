@@ -209,6 +209,7 @@ object ObdManager {
             "hasPermission" to (ctx?.let { hasPermission(it) } ?: false),
             "log" to TripRecorder.liveSnapshot(),
             "health" to HealthMonitor.snapshot(),
+            "eco" to EcoMonitor.snapshot(),
             "dtc" to mapOf(
                 "stored" to dtcStored?.let { ArrayList(it) },
                 "pending" to dtcPending?.let { ArrayList(it) },
@@ -391,6 +392,7 @@ object ObdManager {
                 }
                 TripRecorder.onSample(current, speedTs)
                 HealthMonitor.onSample(current)
+                EcoMonitor.onSample(current, speedTs)
                 publish()
             }
             if (fast.isEmpty()) Thread.sleep(200)

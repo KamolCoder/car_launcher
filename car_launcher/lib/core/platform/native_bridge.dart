@@ -69,6 +69,7 @@ class ObdState {
     this.log = LiveLog.empty,
     this.health = HealthData.empty,
     this.dtc = DtcState.empty,
+    this.eco,
   });
 
   static const unknown = ObdState(
@@ -107,6 +108,9 @@ class ObdState {
   /// Trouble codes (modes 03 / 07).
   final DtcState dtc;
 
+  /// Driving style over the last 20 min (EcoMonitor.kt), null = not enough driving.
+  final EcoData? eco;
+
   bool get connected => status == ObdStatus.connected;
 
   static ObdStatus _status(String? s) => switch (s) {
@@ -137,6 +141,49 @@ class ObdState {
         log: LiveLog.fromMap(Map<Object?, Object?>.from((m['log'] as Map?) ?? const {})),
         health: HealthData.fromMap(Map<Object?, Object?>.from((m['health'] as Map?) ?? const {})),
         dtc: DtcState.fromMap(Map<Object?, Object?>.from((m['dtc'] as Map?) ?? const {})),
+        eco: m['eco'] == null ? null : EcoData.fromMap(Map<Object?, Object?>.from(m['eco'] as Map)),
+      );
+}
+
+/// Driving-style score (0..100) and its inputs for the last 20 minutes.
+class EcoData {
+  const EcoData({
+    required this.score,
+    required this.eco,
+    required this.smooth,
+    required this.l100,
+    required this.expected,
+    required this.km,
+    required this.minutes,
+    required this.harshAccel,
+    required this.harshBrake,
+    required this.highRpmPct,
+  });
+
+  final double score;
+  final double eco;
+  final double smooth;
+  final double l100;
+
+  /// Spark norm for the window's average speed, L/100km.
+  final double expected;
+  final double km;
+  final double minutes;
+  final int harshAccel;
+  final int harshBrake;
+  final double highRpmPct;
+
+  factory EcoData.fromMap(Map<Object?, Object?> m) => EcoData(
+        score: _d(m['score']) ?? 0,
+        eco: _d(m['eco']) ?? 0,
+        smooth: _d(m['smooth']) ?? 0,
+        l100: _d(m['l100']) ?? 0,
+        expected: _d(m['expected']) ?? 0,
+        km: _d(m['km']) ?? 0,
+        minutes: _d(m['minutes']) ?? 0,
+        harshAccel: (m['harshAccel'] as num?)?.toInt() ?? 0,
+        harshBrake: (m['harshBrake'] as num?)?.toInt() ?? 0,
+        highRpmPct: _d(m['highRpmPct']) ?? 0,
       );
 }
 
