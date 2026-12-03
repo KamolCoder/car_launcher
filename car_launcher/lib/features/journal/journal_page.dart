@@ -690,7 +690,7 @@ class _FuelDialogState extends State<_FuelDialog> {
   Widget _numberField(TextEditingController c, String label, {bool autofocus = false}) => TextField(
         controller: c,
         autofocus: autofocus,
-        keyboardType: const TextInputType.number,
+        keyboardType: TextInputType.number,
         style: const TextStyle(fontSize: 24, fontFeatures: _tabular),
         decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
         onChanged: (_) => setState(() {}),
