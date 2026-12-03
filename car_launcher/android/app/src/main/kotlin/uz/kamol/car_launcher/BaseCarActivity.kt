@@ -24,6 +24,8 @@ abstract class BaseCarActivity : FlutterActivity() {
         private const val IGNITION_CHANNEL = "car_launcher/ignition"
         private const val OBD_CHANNEL = "car_launcher/obd"
         private const val OBD_STATE_CHANNEL = "car_launcher/obd_state"
+        private const val LOG_CHANNEL = "car_launcher/log"
+        private val LOG_MUTATIONS = setOf("setSetting", "setOdometer", "addFuel", "deleteFuel", "serviceDone", "setServiceInterval")
         private const val REQUEST_BLUETOOTH = 4201
     }
 
@@ -51,6 +53,7 @@ abstract class BaseCarActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MediaHub.init(this)
+        TripRecorder.init(this)
         ObdManager.init(this)
         CarState.readBattery(this)
         CarState.addListener(ignitionListener)
@@ -173,6 +176,59 @@ abstract class BaseCarActivity : FlutterActivity() {
                     result.success(null)
                 }
                 else -> result.notImplemented()
+            }
+        }
+
+        // Logbook: odometer, trips, refuels, service, 0-100, settings (TripRecorder)
+        MethodChannel(messenger, LOG_CHANNEL).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "summary" -> result.success(TripRecorder.liveSnapshot())
+                    "settings" -> result.success(TripRecorder.settings())
+                    "setSetting" -> {
+                        TripRecorder.setSetting(call.argument<String>("key")!!, call.argument<Any>("value"))
+                        result.success(null)
+                    }
+                    "setOdometer" -> {
+                        TripRecorder.setOdometer(call.argument<Number>("km")!!.toDouble())
+                        result.success(null)
+                    }
+                    "addFuel" -> {
+                        TripRecorder.addFuel(
+                            call.argument<Number>("liters")!!.toDouble(),
+                            call.argument<Number>("price")?.toDouble() ?: 0.0,
+                            call.argument<Boolean>("full") ?: false,
+                        )
+                        result.success(null)
+                    }
+                    "deleteFuel" -> {
+                        TripRecorder.deleteFuel(call.argument<Number>("id")!!.toLong())
+                        result.success(null)
+                    }
+                    "fuelList" -> result.success(TripRecorder.fuelList())
+                    "fuelStats" -> result.success(TripRecorder.fuelStats())
+                    "serviceList" -> result.success(TripRecorder.serviceList())
+                    "serviceDone" -> {
+                        TripRecorder.serviceDone(call.argument<String>("key")!!, call.argument<Number>("odo")?.toDouble())
+                        result.success(null)
+                    }
+                    "setServiceInterval" -> {
+                        TripRecorder.setServiceInterval(
+                            call.argument<String>("key")!!,
+                            call.argument<Number>("km")!!.toInt(),
+                            call.argument<Number>("months")!!.toInt(),
+                        )
+                        result.success(null)
+                    }
+                    "dailyList" -> result.success(TripRecorder.dailyList(call.argument<Number>("days")?.toInt() ?: 30))
+                    "tripList" -> result.success(TripRecorder.tripList(call.argument<Number>("limit")?.toInt() ?: 50))
+                    "accelList" -> result.success(TripRecorder.accelList())
+                    else -> result.notImplemented()
+                }
+                // Push fresh counters (odometer, fuel left...) to the UI even without OBD traffic
+                if (call.method in LOG_MUTATIONS) ObdManager.refresh()
+            } catch (e: Exception) {
+                result.error("log_error", e.message, null)
             }
         }
 

@@ -15,7 +15,7 @@ class SideDock extends StatelessWidget {
     this.dashboard = false,
   });
 
-  /// Current PageView page (0 = home, 1 = OBD).
+  /// Current PageView page (0 = home, 1 = instruments, 2 = journal).
   final int page;
   final ValueChanged<int> onPage;
   final VoidCallback onSettings;
@@ -73,7 +73,7 @@ class SideDock extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, box) {
           // Shrink buttons on short screens (split screen in portrait etc.)
-          final itemCount = 2 + apps.length + 1;
+          final itemCount = 3 + apps.length + 1;
           final size = ((box.maxHeight - 40) / itemCount).clamp(52.0, 72.0);
           return Column(
             children: [
@@ -85,6 +85,11 @@ class SideDock extends StatelessWidget {
               _DockButton(
                 item: _DockItem(Icons.speed_rounded, 'Приборы', () => onPage(1)),
                 active: page == 1,
+                size: size,
+              ),
+              _DockButton(
+                item: _DockItem(Icons.insights_rounded, 'Журнал', () => onPage(2)),
+                active: page == 2,
                 size: size,
               ),
               const _DockDivider(),

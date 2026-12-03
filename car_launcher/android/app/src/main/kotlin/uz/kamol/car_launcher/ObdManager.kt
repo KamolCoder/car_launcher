@@ -60,6 +60,7 @@ object ObdManager {
         Pid(0x0F, "iat", false) { d -> a(d)?.let { it - 40.0 } },             // °C
         Pid(0x0E, "timing", false) { d -> a(d)?.let { it / 2.0 - 64 } },      // ° before TDC
         Pid(0x2F, "fuel", false) { d -> a(d)?.let { it * 100.0 / 255 } },     // %
+        Pid(0x31, "distClear", false) { d -> ab(d)?.toDouble() },             // km since DTC clear
     )
 
     /** ECU did not answer at all (wrong protocol / ignition off). */
@@ -177,6 +178,7 @@ object ObdManager {
             "supportedPids" to ArrayList(supportedPids),
             "values" to HashMap(values),
             "hasPermission" to (ctx?.let { hasPermission(it) } ?: false),
+            "log" to TripRecorder.liveSnapshot(),
         )
     }
 
@@ -286,6 +288,7 @@ object ObdManager {
             supportedPids = supported
             setStatus(Status.CONNECTED, null)
         }
+        TripRecorder.onObdConnected()
         publish()
         Log.i(TAG, "Connected: $version, $description, PIDs=${supported.joinToString { "%02X".format(it) }}")
 
@@ -303,13 +306,17 @@ object ObdManager {
             val cycle = fast + slow[slowIndex]
             slowIndex = (slowIndex + 1) % slow.size
             val update = HashMap<String, Double>()
+            var speedTs: Long? = null
             for (pid in cycle) {
                 if (!isActive(gen)) return
                 try {
                     if (pid == null) {
                         readVoltage(elm)?.let { update["voltage"] = it }
                     } else {
-                        query01(elm, pid.pid)?.let(pid.decode)?.let { update[pid.key] = it }
+                        query01(elm, pid.pid)?.let(pid.decode)?.let {
+                            update[pid.key] = it
+                            if (pid.key == "speed") speedTs = System.currentTimeMillis()
+                        }
                     }
                     timeoutsInRow = 0
                 } catch (e: ElmTimeout) {
@@ -317,7 +324,12 @@ object ObdManager {
                 }
             }
             if (update.isNotEmpty()) {
-                synchronized(this) { values.putAll(update) }
+                val current = synchronized(this) {
+                    values.putAll(update)
+                    CarSpec.fuelRate(values, TripRecorder.ve)?.let { values["fuelRate"] = it }
+                    HashMap(values)
+                }
+                TripRecorder.onSample(current, speedTs)
                 publish()
             }
             if (fast.isEmpty()) Thread.sleep(200)

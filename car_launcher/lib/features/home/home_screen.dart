@@ -9,11 +9,13 @@ import '../../core/widgets/app_background.dart';
 import '../../core/widgets/panel.dart';
 import '../car/car_alert.dart';
 import '../dock/dock.dart';
+import '../journal/journal_page.dart';
 import '../music/music_panel.dart';
 import '../obd/obd_dashboard.dart';
 import '../setup/setup_screen.dart';
 import '../weather/weather.dart';
 import 'home_cards.dart';
+import 'overspeed_overlay.dart';
 import 'status_bar.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -66,6 +68,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     await _checkSetup();
   }
 
+  void _openJournal(int tab) {
+    journalTab.value = tab;
+    _goToPage(2);
+  }
+
   void _goToPage(int page) => _pages.animateToPage(
         page,
         duration: const Duration(milliseconds: 450),
@@ -91,52 +98,60 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       child: Scaffold(
         body: AppBackground(
           glowColor: alertColor(carAlert(obd)),
-          child: SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final compact = constraints.maxWidth < _compactWidth;
-                final gap = compact ? 14.0 : 20.0;
-                return Padding(
-                  padding: EdgeInsets.all(gap),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      SideDock(page: _page, onPage: _goToPage, onSettings: _openSetup, dashboard: dashboard),
-                      SizedBox(width: gap),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (!_setupOk) ...[
-                              _SetupBanner(onTap: _openSetup),
-                              SizedBox(height: gap),
-                            ],
-                            // Swipe left: home -> instruments (OBD)
-                            Expanded(
-                              child: PageView(
-                                controller: _pages,
-                                onPageChanged: (i) => setState(() => _page = i),
-                                children: [
-                                  compact ? _compactHome(gap) : _wideHome(gap),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final compact = constraints.maxWidth < _compactWidth;
+                    final gap = compact ? 14.0 : 20.0;
+                    return Padding(
+                      padding: EdgeInsets.all(gap),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SideDock(page: _page, onPage: _goToPage, onSettings: _openSetup, dashboard: dashboard),
+                          SizedBox(width: gap),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (!_setupOk) ...[
+                                  _SetupBanner(onTap: _openSetup),
+                                  SizedBox(height: gap),
+                                ],
+                                // Swipe left: home -> instruments (OBD)
+                                Expanded(
+                                  child: PageView(
+                                    controller: _pages,
+                                    onPageChanged: (i) => setState(() => _page = i),
                                     children: [
-                                      StatusBar(compact: compact),
-                                      SizedBox(height: gap),
-                                      Expanded(child: ObdDashboard(compact: compact)),
+                                      compact ? _compactHome(gap) : _wideHome(gap),
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          StatusBar(compact: compact),
+                                          SizedBox(height: gap),
+                                          Expanded(child: ObdDashboard(compact: compact)),
+                                        ],
+                                      ),
+                                      const JournalPage(),
                                     ],
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                );
-              },
-            ),
+                    );
+                  },
+                ),
+              ),
+              // Red glow when speeding (any page)
+              const OverspeedOverlay(),
+            ],
           ),
         ),
       ),
@@ -168,11 +183,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Expanded(flex: 2, child: Panel(padding: EdgeInsets.all(20), child: WeatherPanel())),
+                const Expanded(flex: 2, child: Panel(padding: EdgeInsets.all(20), child: WeatherPanel(compact: true))),
                 SizedBox(width: gap),
-                const Expanded(child: EngineCard()),
+                Expanded(child: TodayCard(onTap: () => _openJournal(JournalTabs.mileage))),
                 SizedBox(width: gap),
-                const Expanded(child: FuelCard()),
+                Expanded(child: RefuelCard(onTap: () => _openJournal(JournalTabs.fuel))),
+                SizedBox(width: gap),
+                Expanded(child: OilCard(onTap: () => _openJournal(JournalTabs.service))),
               ],
             ),
           ),

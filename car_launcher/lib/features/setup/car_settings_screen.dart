@@ -1,0 +1,165 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/platform/native_bridge.dart';
+import '../../core/providers.dart';
+import '../../core/theme.dart';
+import '../../core/widgets/panel.dart';
+import '../home/home_cards.dart';
+import '../journal/journal_page.dart';
+
+/// Car parameters: odometer, tires, speed limits, fuel-rate calibration.
+class CarSettingsScreen extends ConsumerWidget {
+  const CarSettingsScreen({super.key});
+
+  Future<void> _set(WidgetRef ref, String key, Object value) async {
+    await LogApi.setSetting(key, value);
+    ref.invalidate(carSettingsProvider);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final log = ref.watch(liveLogProvider);
+    final settings = ref.watch(carSettingsProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: 80,
+        title: const Text('Автомобиль', style: TextStyle(fontSize: 30)),
+      ),
+      body: settings.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(child: Text('Ошибка: $e')),
+        data: (s) => ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            _Row(
+              title: 'Одометр',
+              subtitle: 'Введите пробег с панели приборов — дальше он считается сам',
+              trailing: Text(
+                log.odometer == null ? '—' : '${formatKm(log.odometer!)} км',
+                style: const TextStyle(fontSize: 24, fontFeatures: AppText.tabular),
+              ),
+              onTap: () async {
+                final km = await askNumber(context, 'Пробег по панели приборов, км', initial: log.odometer);
+                if (km != null) await LogApi.setOdometer(km);
+              },
+            ),
+            _Row(
+              title: 'Шины',
+              subtitle: 'ЭБУ считает скорость под штатные R13. С R14 (572.6 мм против 578.2) реальная скорость '
+                  'и пробег на 1% меньше — поправка применяется к журналу',
+              trailing: SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 13, label: Text('155/80 R13', style: TextStyle(fontSize: 18))),
+                  ButtonSegment(value: 14, label: Text('155/70 R14', style: TextStyle(fontSize: 18))),
+                ],
+                selected: {s.tire},
+                onSelectionChanged: (v) => _set(ref, 'tire', v.first),
+              ),
+            ),
+            _Row(
+              title: 'Лимит в городе',
+              subtitle: 'Красная подсветка экрана при превышении',
+              trailing: _Stepper(value: s.limitCity, step: 10, onChanged: (v) => _set(ref, 'limitCity', v)),
+            ),
+            _Row(
+              title: 'Лимит на трассе',
+              subtitle: 'Переключение Город / Трасса — на экране приборов, по знаку',
+              trailing: _Stepper(value: s.limitHighway, step: 10, onChanged: (v) => _set(ref, 'limitHighway', v)),
+            ),
+            _Row(
+              title: 'Допуск',
+              subtitle: 'Подсветка включается при скорости выше лимит + допуск',
+              trailing: _Stepper(value: s.tolerance, step: 1, min: 0, onChanged: (v) => _set(ref, 'tolerance', v)),
+            ),
+            _Row(
+              title: 'Калибровка расхода (VE)',
+              subtitle: 'Наполнение цилиндров для расчёта расхода через MAP. '
+                  'Подсказка точного значения появится в Журнале → Заправки после двух полных баков',
+              trailing: Text(s.ve.toStringAsFixed(3), style: const TextStyle(fontSize: 24, fontFeatures: AppText.tabular)),
+              onTap: () async {
+                final ve = await askNumber(context, 'VE (0.40–1.20)', initial: null);
+                if (ve != null) await _set(ref, 've', ve);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Row extends StatelessWidget {
+  const _Row({required this.title, required this.subtitle, required this.trailing, this.onTap});
+
+  final String title;
+  final String subtitle;
+  final Widget trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: GestureDetector(
+        onTap: onTap,
+        child: Panel(
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(subtitle, style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.3)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 20),
+              trailing,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Stepper extends StatelessWidget {
+  const _Stepper({required this.value, required this.step, required this.onChanged, this.min = 10});
+
+  final int value;
+  final int step;
+  final int min;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton.outlined(
+          iconSize: 30,
+          onPressed: value - step >= min ? () => onChanged(value - step) : null,
+          icon: const Icon(Icons.remove_rounded),
+        ),
+        SizedBox(
+          width: 80,
+          child: Text(
+            '$value',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 28, fontFeatures: AppText.tabular),
+          ),
+        ),
+        IconButton.outlined(
+          iconSize: 30,
+          onPressed: () => onChanged(value + step),
+          icon: const Icon(Icons.add_rounded),
+        ),
+      ],
+    );
+  }
+}

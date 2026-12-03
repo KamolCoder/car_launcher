@@ -66,6 +66,7 @@ class ObdState {
     required this.supportedPids,
     required this.values,
     required this.hasPermission,
+    this.log = LiveLog.empty,
   });
 
   static const unknown = ObdState(
@@ -95,6 +96,9 @@ class ObdState {
   final Map<String, double> values;
   final bool hasPermission;
 
+  /// Logbook counters (TripRecorder.liveSnapshot), pushed with every OBD update.
+  final LiveLog log;
+
   bool get connected => status == ObdStatus.connected;
 
   static ObdStatus _status(String? s) => switch (s) {
@@ -122,7 +126,263 @@ class ObdState {
             e.key as String: (e.value as num).toDouble(),
         },
         hasPermission: m['hasPermission'] as bool? ?? false,
+        log: LiveLog.fromMap(Map<Object?, Object?>.from((m['log'] as Map?) ?? const {})),
       );
+}
+
+double? _d(Object? v) => (v as num?)?.toDouble();
+
+/// Live logbook counters.
+class LiveLog {
+  const LiveLog({
+    this.odometer,
+    this.odometerSet = false,
+    this.todayKm,
+    this.tripKm,
+    this.tripLiters,
+    this.tripSeconds,
+    this.sinceRefuelKm,
+    this.sinceRefuelLiters,
+    this.fuelLeft,
+    this.range,
+    this.accelState = 'idle',
+    this.accelElapsed,
+    this.accelLast,
+    this.oilKmLeft,
+  });
+
+  static const empty = LiveLog();
+
+  final double? odometer;
+  final bool odometerSet;
+  final double? todayKm;
+  final double? tripKm;
+  final double? tripLiters;
+  final double? tripSeconds;
+  final double? sinceRefuelKm;
+  final double? sinceRefuelLiters;
+  final double? fuelLeft;
+  final double? range;
+
+  /// idle | armed | running
+  final String accelState;
+  final double? accelElapsed;
+  final double? accelLast;
+  final double? oilKmLeft;
+
+  factory LiveLog.fromMap(Map<Object?, Object?> m) => LiveLog(
+        odometer: _d(m['odometer']),
+        odometerSet: m['odometerSet'] as bool? ?? false,
+        todayKm: _d(m['todayKm']),
+        tripKm: _d(m['tripKm']),
+        tripLiters: _d(m['tripLiters']),
+        tripSeconds: _d(m['tripSeconds']),
+        sinceRefuelKm: _d(m['sinceRefuelKm']),
+        sinceRefuelLiters: _d(m['sinceRefuelLiters']),
+        fuelLeft: _d(m['fuelLeft']),
+        range: _d(m['range']),
+        accelState: m['accelState'] as String? ?? 'idle',
+        accelElapsed: _d(m['accelElapsed']),
+        accelLast: _d(m['accelLast']),
+        oilKmLeft: _d(m['oilKmLeft']),
+      );
+}
+
+class DailyEntry {
+  const DailyEntry(this.day, this.km, this.liters, this.seconds);
+
+  final DateTime day;
+  final double km;
+  final double liters;
+  final double seconds;
+}
+
+class TripEntry {
+  const TripEntry({
+    required this.start,
+    required this.end,
+    required this.km,
+    required this.liters,
+    required this.maxSpeed,
+    required this.seconds,
+  });
+
+  final DateTime start;
+  final DateTime end;
+  final double km;
+  final double liters;
+  final double maxSpeed;
+
+  /// Engine running time.
+  final double seconds;
+}
+
+class FuelEntry {
+  const FuelEntry({
+    required this.id,
+    required this.ts,
+    required this.odo,
+    required this.liters,
+    required this.price,
+    required this.full,
+    this.real,
+    this.computed,
+  });
+
+  final int id;
+  final DateTime ts;
+  final double odo;
+  final double liters;
+
+  /// Sum per liter.
+  final double price;
+  final bool full;
+
+  /// L/100 km between full refuels: real (by liters filled) and computed (by OBD).
+  final double? real;
+  final double? computed;
+}
+
+class FuelStats {
+  const FuelStats(this.m);
+
+  final Map<Object?, Object?> m;
+
+  double get monthCost => _d(m['monthCost']) ?? 0;
+  double get monthLiters => _d(m['monthLiters']) ?? 0;
+  double get monthKm => _d(m['monthKm']) ?? 0;
+  double? get costPerKm => _d(m['costPerKm']);
+  double? get lastReal => _d(m['lastReal']);
+  double? get lastComputed => _d(m['lastComputed']);
+  double? get suggestedVe => _d(m['suggestedVe']);
+  double get ve => _d(m['ve']) ?? 0.8;
+}
+
+class ServiceEntry {
+  const ServiceEntry(this.m);
+
+  final Map<Object?, Object?> m;
+
+  String get key => m['key'] as String;
+  String get name => m['name'] as String;
+  int get intervalKm => (m['intervalKm'] as num).toInt();
+  int get intervalMonths => (m['intervalMonths'] as num).toInt();
+  double? get lastOdo => _d(m['lastOdo']);
+  DateTime? get lastDate =>
+      m['lastTs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['lastTs'] as num).toInt());
+  double? get kmLeft => _d(m['kmLeft']);
+  int? get daysLeft => (m['daysLeft'] as num?)?.toInt();
+}
+
+class AccelRun {
+  const AccelRun(this.ts, this.seconds);
+
+  final DateTime ts;
+  final double seconds;
+}
+
+class CarSettings {
+  const CarSettings(this.m);
+
+  final Map<Object?, Object?> m;
+
+  double get ve => _d(m['ve']) ?? 0.8;
+
+  /// 13 or 14 (rim size).
+  int get tire => (m['tire'] as num?)?.toInt() ?? 13;
+  int get limitCity => (m['limitCity'] as num?)?.toInt() ?? 70;
+  int get limitHighway => (m['limitHighway'] as num?)?.toInt() ?? 100;
+
+  /// 'city' | 'highway'
+  String get limitMode => m['limitMode'] as String? ?? 'city';
+  int get tolerance => (m['tolerance'] as num?)?.toInt() ?? 5;
+  int get activeLimit => limitMode == 'highway' ? limitHighway : limitCity;
+}
+
+/// Logbook calls (TripRecorder.kt via car_launcher/log).
+class LogApi {
+  LogApi._();
+
+  static const _ch = MethodChannel('car_launcher/log');
+
+  static Future<List<Map<Object?, Object?>>> _list(String method, [Map<String, Object?>? args]) async =>
+      (await _ch.invokeListMethod<Map<Object?, Object?>>(method, args)) ?? const [];
+
+  static DateTime _ts(Object? v) => DateTime.fromMillisecondsSinceEpoch((v as num).toInt());
+
+  static Future<LiveLog> summary() async =>
+      LiveLog.fromMap(await _ch.invokeMapMethod<Object?, Object?>('summary') ?? const {});
+
+  static Future<CarSettings> settings() async =>
+      CarSettings(await _ch.invokeMapMethod<Object?, Object?>('settings') ?? const {});
+
+  static Future<void> setSetting(String key, Object value) =>
+      _ch.invokeMethod('setSetting', {'key': key, 'value': value});
+
+  static Future<void> setOdometer(double km) => _ch.invokeMethod('setOdometer', {'km': km});
+
+  static Future<void> addFuel({required double liters, required double price, required bool full}) =>
+      _ch.invokeMethod('addFuel', {'liters': liters, 'price': price, 'full': full});
+
+  static Future<void> deleteFuel(int id) => _ch.invokeMethod('deleteFuel', {'id': id});
+
+  static Future<List<FuelEntry>> fuelList() async => [
+        for (final m in await _list('fuelList'))
+          FuelEntry(
+            id: (m['id'] as num).toInt(),
+            ts: _ts(m['ts']),
+            odo: _d(m['odo']) ?? 0,
+            liters: _d(m['liters']) ?? 0,
+            price: _d(m['price']) ?? 0,
+            full: m['full'] as bool? ?? false,
+            real: _d(m['real']),
+            computed: _d(m['computed']),
+          ),
+      ];
+
+  static Future<FuelStats> fuelStats() async =>
+      FuelStats(await _ch.invokeMapMethod<Object?, Object?>('fuelStats') ?? const {});
+
+  static Future<List<ServiceEntry>> serviceList() async =>
+      [for (final m in await _list('serviceList')) ServiceEntry(m)];
+
+  static Future<void> serviceDone(String key, {double? odo}) =>
+      _ch.invokeMethod('serviceDone', {'key': key, 'odo': odo});
+
+  static Future<void> setServiceInterval(String key, int km, int months) =>
+      _ch.invokeMethod('setServiceInterval', {'key': key, 'km': km, 'months': months});
+
+  static Future<List<DailyEntry>> dailyList(int days) async => [
+        for (final m in await _list('dailyList', {'days': days}))
+          DailyEntry(
+            DateTime.parse(m['day'] as String),
+            _d(m['km']) ?? 0,
+            _d(m['liters']) ?? 0,
+            _d(m['seconds']) ?? 0,
+          ),
+      ];
+
+  static Future<List<TripEntry>> tripList(int limit) async => [
+        for (final m in await _list('tripList', {'limit': limit}))
+          TripEntry(
+            start: _ts(m['start']),
+            end: _ts(m['end']),
+            km: _d(m['km']) ?? 0,
+            liters: _d(m['liters']) ?? 0,
+            maxSpeed: _d(m['maxSpeed']) ?? 0,
+            seconds: _d(m['seconds']) ?? 0,
+          ),
+      ];
+
+  /// (best 0-100, best 0-60, 0-100 runs newest first)
+  static Future<(double?, double?, List<AccelRun>)> accel() async {
+    final m = await _ch.invokeMapMethod<Object?, Object?>('accelList') ?? const {};
+    final runs = [
+      for (final r in (m['runs100'] as List?) ?? const [])
+        AccelRun(_ts((r as Map)['ts']), _d(r['seconds']) ?? 0),
+    ];
+    return (_d(m['best100']), _d(m['best60']), runs);
+  }
 }
 
 class BtDevice {

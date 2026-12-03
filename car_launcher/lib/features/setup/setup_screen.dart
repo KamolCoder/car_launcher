@@ -7,6 +7,7 @@ import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/panel.dart';
 import '../obd/obd_screen.dart';
+import 'car_settings_screen.dart';
 
 class SetupScreen extends ConsumerStatefulWidget {
   const SetupScreen({super.key});
@@ -137,6 +138,14 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                   onFix: NativeBridge.requestDeviceAdmin,
                 ),
                 const _ObdTile(),
+                _NavTile(
+                  icon: Icons.directions_car_filled_rounded,
+                  title: 'Автомобиль',
+                  subtitle: 'Одометр, шины R13/R14, лимиты скорости, калибровка расхода',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const CarSettingsScreen()),
+                  ),
+                ),
                 const SizedBox(height: 12),
                 const Panel(
                   child: Text(
@@ -148,6 +157,46 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                 ),
               ],
             ),
+    );
+  }
+}
+
+class _NavTile extends StatelessWidget {
+  const _NavTile({required this.icon, required this.title, required this.subtitle, required this.onTap});
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
+        padding: const EdgeInsets.all(20),
+        child: Row(
+          children: [
+            Icon(icon, color: AppColors.accent, size: 40),
+            const SizedBox(width: 20),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Text(subtitle, style: const TextStyle(fontSize: 18, color: AppColors.textSecondary)),
+                ],
+              ),
+            ),
+            FilledButton(
+              onPressed: onTap,
+              style: FilledButton.styleFrom(minimumSize: const Size(180, 64)),
+              child: const Text('Открыть', style: TextStyle(fontSize: 22)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

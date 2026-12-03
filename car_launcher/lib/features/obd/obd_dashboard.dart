@@ -10,6 +10,7 @@ import '../../core/widgets/panel.dart';
 import '../car/car_alert.dart';
 import '../home/home_cards.dart';
 import 'fuel.dart';
+import 'gear.dart';
 import 'obd_screen.dart';
 
 /// Second page of the home PageView: big driving data from OBD.
@@ -26,8 +27,14 @@ class ObdDashboard extends ConsumerWidget {
           error: (_, __) => ObdState.unknown,
         );
     final speed = ref.watch(currentSpeedProvider);
+    final settings = ref.watch(carSettingsProvider).when(
+          data: (s) => s,
+          loading: () => null,
+          error: (_, __) => null,
+        );
     final v = obd.connected ? obd.values : const <String, double>{};
     final gap = compact ? 14.0 : 20.0;
+    final gear = currentGear(v);
 
     final main = Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -36,7 +43,26 @@ class ObdDashboard extends ConsumerWidget {
         SizedBox(width: gap),
         Expanded(
           flex: compact ? 3 : 4,
-          child: Panel(child: _SpeedCenter(speed: speed.kmh, fromGps: speed.fromGps)),
+          child: Panel(
+            child: Stack(
+              children: [
+                Center(child: _SpeedCenter(speed: speed.kmh, fromGps: speed.fromGps)),
+                Positioned(left: 0, top: 0, child: _GearBadge(gear: gear, upshift: shouldUpshift(v, gear))),
+                if (settings != null)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    child: _LimitToggle(
+                      settings: settings,
+                      onTap: () async {
+                        await LogApi.setSetting('limitMode', settings.limitMode == 'city' ? 'highway' : 'city');
+                        ref.invalidate(carSettingsProvider);
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
         SizedBox(width: gap),
         Expanded(child: Panel(child: _CoolantGauge(temp: v['coolant']))),
@@ -52,7 +78,10 @@ class ObdDashboard extends ConsumerWidget {
         ],
         Expanded(child: main),
         SizedBox(height: gap),
-        SizedBox(height: compact ? 96 : 112, child: _MetricsRow(values: v, gap: gap)),
+        SizedBox(
+          height: compact ? 96 : 112,
+          child: _MetricsRow(values: v, log: obd.log, gap: gap),
+        ),
       ],
     );
   }
@@ -84,6 +113,84 @@ class _SpeedCenter extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(fromGps ? 'КМ/Ч · GPS' : 'КМ/Ч', style: AppText.label.copyWith(fontSize: 20)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Current gear (5-speed MT) computed from rpm/speed, with an upshift arrow.
+class _GearBadge extends StatelessWidget {
+  const _GearBadge({required this.gear, required this.upshift});
+
+  final int? gear;
+  final bool upshift;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('ПЕРЕДАЧА', style: AppText.label),
+        const SizedBox(height: 4),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              transitionBuilder: (child, a) => ScaleTransition(scale: a, child: FadeTransition(opacity: a, child: child)),
+              child: Text(
+                gear?.toString() ?? 'N',
+                key: ValueKey(gear),
+                style: AppText.display.copyWith(
+                  fontSize: 64,
+                  fontWeight: FontWeight.w300,
+                  color: gear == null ? AppColors.textTertiary : AppColors.textPrimary,
+                ),
+              ),
+            ),
+            AnimatedOpacity(
+              opacity: upshift ? 1 : 0,
+              duration: const Duration(milliseconds: 250),
+              child: const Icon(Icons.keyboard_double_arrow_up_rounded, size: 40, color: AppColors.ok),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Speed limit sign; tap switches city / highway.
+class _LimitToggle extends StatelessWidget {
+  const _LimitToggle({required this.settings, required this.onTap});
+
+  final CarSettings settings;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final city = settings.limitMode == 'city';
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(city ? 'ГОРОД' : 'ТРАССА', style: AppText.label),
+          const SizedBox(height: 6),
+          Container(
+            width: 64,
+            height: 64,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.error.withValues(alpha: 0.8), width: 6),
+            ),
+            child: Text(
+              '${settings.activeLimit}',
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+            ),
+          ),
         ],
       ),
     );
@@ -228,9 +335,10 @@ class _GaugeFrame extends StatelessWidget {
 // ------------------------------------------------------------------ bottom metrics
 
 class _MetricsRow extends StatelessWidget {
-  const _MetricsRow({required this.values, required this.gap});
+  const _MetricsRow({required this.values, required this.log, required this.gap});
 
   final Map<String, double> values;
+  final LiveLog log;
   final double gap;
 
   @override
@@ -261,14 +369,18 @@ class _MetricsRow extends StatelessWidget {
         unit: '°C',
       ),
       _Metric(
-        label: 'ДРОССЕЛЬ',
-        value: v['throttle'] == null ? '—' : v['throttle']!.round().toString(),
-        unit: '%',
+        label: 'ПРОБЕГ',
+        value: log.odometer == null ? '—' : formatKm(log.odometer!),
+        unit: 'км',
       ),
       _Metric(
-        label: 'НАГРУЗКА',
-        value: v['load'] == null ? '—' : v['load']!.round().toString(),
-        unit: '%',
+        label: '0–100',
+        value: switch (log.accelState) {
+          'running' => (log.accelElapsed ?? 0).toStringAsFixed(1),
+          _ => log.accelLast == null ? '—' : log.accelLast!.toStringAsFixed(1),
+        },
+        unit: log.accelState == 'armed' ? 'с · готов' : 'с',
+        color: log.accelState == 'running' ? AppColors.accent : AppColors.textPrimary,
       ),
     ];
 

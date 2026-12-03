@@ -1,0 +1,559 @@
+package uz.kamol.car_launcher
+
+import android.content.Context
+import android.content.SharedPreferences
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
+
+/**
+ * Logbook: odometer, daily km, trips, refuels, service reminders, 0-100 runs.
+ * Fed by ObdManager after every poll cycle (worker thread); all methods are synchronized.
+ *
+ * Distance: trapezoid integration of OBD speed, km += (v1 + v2) / 2 · Δt(h) · tireFactor.
+ * Fuel:     liters += fuelRate(L/h) · Δt(h).
+ * Gaps (km driven while the app was not connected) are filled from PID 31 (km since DTC clear).
+ */
+object TripRecorder {
+
+    private const val PREFS = "logbook"
+
+    /** Larger gaps between speed samples are not integrated (lost connection). */
+    private const val MAX_SAMPLE_GAP_MS = 5_000L
+    private const val FLUSH_INTERVAL_MS = 30_000L
+
+    /** Trips shorter than this are dropped. */
+    private const val MIN_TRIP_KM = 0.1
+
+    // Tire circumference: ECU speed is calibrated for the stock tire (155/80 R13).
+    //   R13 155/80: d = 13·25.4 + 2·155·0.80 = 578.2 mm
+    //   R14 155/70: d = 14·25.4 + 2·155·0.70 = 572.6 mm
+    private const val TIRE_R13_MM = 578.2
+    private const val TIRE_R14_MM = 572.6
+
+    /** Default service items (owner's manual, "severe conditions" for oil). */
+    private class ServiceItem(val key: String, val name: String, val km: Int, val months: Int)
+
+    private val SERVICE = listOf(
+        ServiceItem("oil", "Масло и масляный фильтр", 7_500, 6),
+        ServiceItem("cabin_filter", "Салонный фильтр", 15_000, 12),
+        ServiceItem("air_filter", "Воздушный фильтр", 30_000, 24),
+        ServiceItem("spark_plugs", "Свечи зажигания", 30_000, 24),
+        ServiceItem("brake_fluid", "Тормозная жидкость", 45_000, 24),
+        ServiceItem("belt", "Ремень генератора", 90_000, 72),
+        ServiceItem("coolant", "Охлаждающая жидкость", 150_000, 60),
+    )
+
+    private lateinit var db: CarDb
+    private lateinit var prefs: SharedPreferences
+    private var initialized = false
+
+    // persisted counters (cached)
+    private var odometer = 0.0
+    private var totalFuel = 0.0
+    private var lastPid31: Double? = null
+
+    // pending daily increments
+    private var pendKm = 0.0
+    private var pendLiters = 0.0
+    private var pendSeconds = 0.0
+    private var lastFlush = 0L
+
+    // integration state
+    private var lastSpeedTs = 0L
+    private var lastSpeed = 0.0
+    private var pid31SeenThisSession = false
+
+    // current trip
+    private var tripId = -1L
+    private var tripStart = 0L
+    private var tripKm = 0.0
+    private var tripLiters = 0.0
+    private var tripSeconds = 0.0
+    private var tripMaxSpeed = 0.0
+
+    // acceleration
+    private enum class Accel { IDLE, ARMED, RUNNING }
+
+    private var accel = Accel.IDLE
+    private var accelZeroTs = 0L
+    private var accelStartTs = 0L
+    private var accel60: Double? = null
+    private var lastAccel100: Double? = null
+
+    fun init(context: Context) {
+        synchronized(this) {
+            if (initialized) return
+            db = CarDb(context.applicationContext)
+            prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            odometer = prefs.getString("odometer", null)?.toDoubleOrNull() ?: 0.0
+            totalFuel = prefs.getString("total_fuel", null)?.toDoubleOrNull() ?: 0.0
+            lastPid31 = prefs.getString("last_pid31", null)?.toDoubleOrNull()
+            lastAccel100 = db.accel(100, 1).firstOrNull()?.get("seconds") as Double?
+            initialized = true
+        }
+        // Outside our lock: CarState calls listeners under its own lock (avoids lock-order inversion)
+        CarState.addListener { on -> if (on) startTrip() else endTrip() }
+        if (CarState.ignitionOn) startTrip()
+    }
+
+    // DB caches for the live snapshot (pushed several times per second)
+    private var fuelCache: List<CarDb.Fuel>? = null
+    private var todayCacheDay = ""
+    private var todayCacheKm = 0.0
+
+    private fun fuelEntries(): List<CarDb.Fuel> = fuelCache ?: db.fuelAll().also { fuelCache = it }
+
+    private fun todayFlushedKm(now: Long): Double {
+        val d = day(now)
+        if (d != todayCacheDay) {
+            todayCacheDay = d
+            todayCacheKm = db.dailyKm(d)
+        }
+        return todayCacheKm
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    val ve: Double
+        @Synchronized get() = if (initialized) prefs.getFloat("ve", 0.80f).toDouble() else 0.80
+
+    private val tireFactor: Double
+        get() = if (prefs.getInt("tire", 13) == 14) TIRE_R14_MM / TIRE_R13_MM else 1.0
+
+    @Synchronized
+    fun settings(): Map<String, Any?> = mapOf(
+        "ve" to ve,
+        "tire" to prefs.getInt("tire", 13),
+        "limitCity" to prefs.getInt("limit_city", 70),
+        "limitHighway" to prefs.getInt("limit_highway", 100),
+        "limitMode" to prefs.getString("limit_mode", "city"),
+        "tolerance" to prefs.getInt("tolerance", 5),
+    )
+
+    @Synchronized
+    fun setSetting(key: String, value: Any?) {
+        val e = prefs.edit()
+        when (key) {
+            "ve" -> e.putFloat("ve", (value as Number).toFloat().coerceIn(0.4f, 1.2f))
+            "tire" -> e.putInt("tire", (value as Number).toInt())
+            "limitCity" -> e.putInt("limit_city", (value as Number).toInt())
+            "limitHighway" -> e.putInt("limit_highway", (value as Number).toInt())
+            "limitMode" -> e.putString("limit_mode", value as String)
+            "tolerance" -> e.putInt("tolerance", (value as Number).toInt())
+        }
+        e.apply()
+    }
+
+    // ---------------------------------------------------------------- samples
+
+    /** New OBD session: next PID 31 reading is compared with the stored one to fill the gap. */
+    @Synchronized
+    fun onObdConnected() {
+        pid31SeenThisSession = false
+        lastSpeedTs = 0L
+    }
+
+    /**
+     * @param values  current OBD values (speed, rpm, fuelRate, distClear...)
+     * @param speedTs time when "speed" was read in this cycle, null if not read
+     */
+    @Synchronized
+    fun onSample(values: Map<String, Double>, speedTs: Long?) {
+        if (!initialized) return
+        val now = System.currentTimeMillis()
+
+        values["distClear"]?.let { handlePid31(it) }
+
+        val speed = values["speed"]
+        if (speed != null && speedTs != null) {
+            val dt = speedTs - lastSpeedTs
+            if (lastSpeedTs > 0 && dt in 1..MAX_SAMPLE_GAP_MS) {
+                val hours = dt / 3_600_000.0
+                val km = (speed + lastSpeed) / 2 * hours * tireFactor
+                val liters = (values["fuelRate"] ?: 0.0) * hours
+                val running = (values["rpm"] ?: 0.0) > 300
+                addDistance(km, liters, if (running) dt / 1000.0 else 0.0, toTrip = true)
+                updateAccel(speedTs, speed, lastSpeedTs, lastSpeed)
+            } else {
+                updateAccel(speedTs, speed, 0L, speed)
+            }
+            if (tripId >= 0) tripMaxSpeed = max(tripMaxSpeed, speed * tireFactor)
+            lastSpeedTs = speedTs
+            lastSpeed = speed
+        }
+
+        if (now - lastFlush > FLUSH_INTERVAL_MS) flush(now)
+    }
+
+    private fun handlePid31(km: Double) {
+        val last = lastPid31
+        if (!pid31SeenThisSession) {
+            pid31SeenThisSession = true
+            val gap = if (last != null) km - last else 0.0
+            // Plausible gap only: DTC clear resets PID 31 (negative), huge values = garbage
+            if (gap in 0.5..2_000.0) addDistance(gap, 0.0, 0.0, toTrip = false)
+        }
+        if (last == null || km != last) {
+            lastPid31 = km
+            prefs.edit().putString("last_pid31", km.toString()).apply()
+        }
+    }
+
+    private fun addDistance(km: Double, liters: Double, seconds: Double, toTrip: Boolean) {
+        odometer += km
+        totalFuel += liters
+        pendKm += km
+        pendLiters += liters
+        pendSeconds += seconds
+        if (toTrip && tripId >= 0) {
+            tripKm += km
+            tripLiters += liters
+            tripSeconds += seconds
+        }
+    }
+
+    private fun flush(now: Long) {
+        lastFlush = now
+        if (pendKm > 0 || pendLiters > 0 || pendSeconds > 0) {
+            db.addDaily(day(now), pendKm, pendLiters, pendSeconds)
+            todayCacheDay = "" // re-read on next snapshot
+            pendKm = 0.0
+            pendLiters = 0.0
+            pendSeconds = 0.0
+        }
+        prefs.edit()
+            .putString("odometer", odometer.toString())
+            .putString("total_fuel", totalFuel.toString())
+            .apply()
+        if (tripId >= 0) db.updateTrip(tripId, now, tripKm, tripLiters, tripMaxSpeed, tripSeconds)
+    }
+
+    // ---------------------------------------------------------------- trips
+
+    @Synchronized
+    private fun startTrip() {
+        if (!initialized || tripId >= 0) return
+        tripStart = System.currentTimeMillis()
+        tripId = db.insertTrip(tripStart)
+        tripKm = 0.0
+        tripLiters = 0.0
+        tripSeconds = 0.0
+        tripMaxSpeed = 0.0
+    }
+
+    @Synchronized
+    private fun endTrip() {
+        if (!initialized) return
+        val now = System.currentTimeMillis()
+        flush(now)
+        if (tripId >= 0 && tripKm < MIN_TRIP_KM) db.deleteTrip(tripId)
+        tripId = -1L
+        lastSpeedTs = 0L
+        accel = Accel.IDLE
+    }
+
+    // ---------------------------------------------------------------- 0-100
+
+    /**
+     * ARMED at standstill; RUNNING once speed > 0 (start = midpoint between last 0 and first > 0 sample).
+     * Crossing times are linearly interpolated: t = t1 + (target - v1) · (t2 - t1) / (v2 - v1).
+     * Cancel on deceleration or > 30 s.
+     */
+    private fun updateAccel(ts: Long, v: Double, prevTs: Long, prevV: Double) {
+        when (accel) {
+            Accel.IDLE, Accel.ARMED -> {
+                if (v < 0.5) {
+                    accel = Accel.ARMED
+                    accelZeroTs = ts
+                } else if (accel == Accel.ARMED && prevTs > 0) {
+                    accel = Accel.RUNNING
+                    accelStartTs = (accelZeroTs + ts) / 2
+                    accel60 = null
+                } else {
+                    accel = Accel.IDLE
+                }
+            }
+            Accel.RUNNING -> {
+                val elapsed = (ts - accelStartTs) / 1000.0
+                if (prevTs <= 0 || v < prevV - 3 || elapsed > 30) {
+                    accel = if (v < 0.5) Accel.ARMED else Accel.IDLE
+                    if (v < 0.5) accelZeroTs = ts
+                    return
+                }
+                fun cross(target: Double): Double {
+                    val t = prevTs + (target - prevV) * (ts - prevTs) / (v - prevV)
+                    return (t - accelStartTs) / 1000.0
+                }
+                if (accel60 == null && v >= 60 && prevV < 60) {
+                    val t60 = cross(60.0)
+                    accel60 = t60
+                    if (t60 > 1.5) db.addAccel(ts, 60, t60)
+                }
+                if (v >= 100 && prevV < 100) {
+                    val t100 = cross(100.0)
+                    if (t100 > 3) {
+                        db.addAccel(ts, 100, t100)
+                        lastAccel100 = t100
+                    }
+                    accel = Accel.IDLE
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- live snapshot
+
+    /** Small map pushed with every OBD update. */
+    @Synchronized
+    fun liveSnapshot(): Map<String, Any?> {
+        if (!initialized) return emptyMap()
+        val now = System.currentTimeMillis()
+        val fuel = fuelState()
+        return mapOf(
+            "odometer" to odometer,
+            "odometerSet" to prefs.contains("odometer_set"),
+            "todayKm" to todayFlushedKm(now) + pendKm,
+            "tripKm" to if (tripId >= 0) tripKm else null,
+            "tripLiters" to if (tripId >= 0) tripLiters else null,
+            "tripSeconds" to if (tripId >= 0) tripSeconds else null,
+            "sinceRefuelKm" to fuel.sinceKm,
+            "sinceRefuelLiters" to fuel.sinceLiters,
+            "fuelLeft" to fuel.left,
+            "range" to fuel.range,
+            "accelState" to accel.name.lowercase(),
+            "accelElapsed" to if (accel == Accel.RUNNING) (now - accelStartTs) / 1000.0 else null,
+            "accelLast" to lastAccel100,
+            "oilKmLeft" to serviceKmLeft("oil"),
+        )
+    }
+
+    // ---------------------------------------------------------------- odometer
+
+    @Synchronized
+    fun setOdometer(km: Double) {
+        odometer = km
+        prefs.edit().putString("odometer", km.toString()).putBoolean("odometer_set", true).apply()
+    }
+
+    // ---------------------------------------------------------------- fuel
+
+    private class FuelState(val sinceKm: Double?, val sinceLiters: Double?, val left: Double?, val range: Double?)
+
+    /**
+     * since refuel: km / computed liters after the latest entry.
+     * left = tank − computed liters since the last FULL refuel + partial refuels after it.
+     * range = left / (computed L per km since that full refuel), once > 20 km driven.
+     */
+    private fun fuelState(): FuelState {
+        val all = fuelEntries()
+        val last = all.lastOrNull() ?: return FuelState(null, null, null, null)
+        val sinceKm = odometer - last.odo
+        val sinceLiters = totalFuel - last.calcTotal
+
+        val fullIndex = all.indexOfLast { it.full }
+        if (fullIndex < 0) return FuelState(sinceKm, sinceLiters, null, null)
+        val full = all[fullIndex]
+        val partials = all.drop(fullIndex + 1).sumOf { it.liters }
+        val used = totalFuel - full.calcTotal
+        val left = (CarSpec.FUEL_TANK_L - used + partials).coerceIn(0.0, CarSpec.FUEL_TANK_L)
+        val km = odometer - full.odo
+        val range = if (km > 20 && used > 0) left / (used / km) else null
+        return FuelState(sinceKm, sinceLiters, left, range)
+    }
+
+    @Synchronized
+    fun addFuel(liters: Double, price: Double, full: Boolean) {
+        flush(System.currentTimeMillis())
+        db.addFuel(System.currentTimeMillis(), odometer, liters, price, full, totalFuel)
+        fuelCache = null
+    }
+
+    @Synchronized
+    fun deleteFuel(id: Long) {
+        db.deleteFuel(id)
+        fuelCache = null
+    }
+
+    /**
+     * Newest first. For a full refuel after a previous full one:
+     *   real L/100km     = (liters of this fill + partial fills in between) · 100 / km between full fills
+     *   computed L/100km = (calc_total difference) · 100 / km
+     */
+    @Synchronized
+    fun fuelList(): List<Map<String, Any?>> {
+        val all = fuelEntries()
+        val out = ArrayList<Map<String, Any?>>()
+        var prevFull = -1
+        for ((i, f) in all.withIndex()) {
+            var real: Double? = null
+            var computed: Double? = null
+            if (f.full && prevFull >= 0) {
+                val p = all[prevFull]
+                val km = f.odo - p.odo
+                if (km > 10) {
+                    val liters = all.subList(prevFull + 1, i + 1).sumOf { it.liters }
+                    real = liters * 100 / km
+                    computed = (f.calcTotal - p.calcTotal) * 100 / km
+                }
+            }
+            if (f.full) prevFull = i
+            out.add(
+                mapOf(
+                    "id" to f.id,
+                    "ts" to f.ts,
+                    "odo" to f.odo,
+                    "liters" to f.liters,
+                    "price" to f.price,
+                    "full" to f.full,
+                    "real" to real,
+                    "computed" to computed,
+                ),
+            )
+        }
+        return out.reversed()
+    }
+
+    /** Month stats + VE suggestion from the last full-to-full pair: VE_new = VE · real / computed. */
+    @Synchronized
+    fun fuelStats(): Map<String, Any?> {
+        val now = Calendar.getInstance()
+        val monthStart = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val month = fuelEntries().filter { it.ts >= monthStart.timeInMillis }
+        val cost = month.sumOf { it.liters * it.price }
+        val liters = month.sumOf { it.liters }
+        val km = db.kmSince(day(monthStart.timeInMillis)) + pendKm
+
+        val pair = fuelList().firstOrNull { it["real"] != null && it["computed"] != null }
+        val real = pair?.get("real") as Double?
+        val computed = pair?.get("computed") as Double?
+        val suggestedVe = if (real != null && computed != null && computed > 0) {
+            (ve * real / computed).coerceIn(0.4, 1.2)
+        } else {
+            null
+        }
+
+        return mapOf(
+            "monthCost" to cost,
+            "monthLiters" to liters,
+            "monthKm" to km,
+            "costPerKm" to if (km > 1) cost / km else null,
+            "month" to now.get(Calendar.MONTH) + 1,
+            "lastReal" to real,
+            "lastComputed" to computed,
+            "suggestedVe" to suggestedVe,
+            "ve" to ve,
+        )
+    }
+
+    // ---------------------------------------------------------------- service
+
+    private fun serviceKmLeft(key: String): Double? {
+        val item = SERVICE.firstOrNull { it.key == key } ?: return null
+        val lastOdo = prefs.getString("svc_${key}_odo", null)?.toDoubleOrNull() ?: return null
+        val interval = prefs.getInt("svc_${key}_km", item.km)
+        return lastOdo + interval - odometer
+    }
+
+    @Synchronized
+    fun serviceList(): List<Map<String, Any?>> {
+        val now = System.currentTimeMillis()
+        return SERVICE.map { item ->
+            val lastOdo = prefs.getString("svc_${item.key}_odo", null)?.toDoubleOrNull()
+            val lastTs = prefs.getLong("svc_${item.key}_ts", 0L).takeIf { it > 0 }
+            val km = prefs.getInt("svc_${item.key}_km", item.km)
+            val months = prefs.getInt("svc_${item.key}_months", item.months)
+            val dueTs = lastTs?.let {
+                Calendar.getInstance().apply {
+                    timeInMillis = it
+                    add(Calendar.MONTH, months)
+                }.timeInMillis
+            }
+            mapOf(
+                "key" to item.key,
+                "name" to item.name,
+                "intervalKm" to km,
+                "intervalMonths" to months,
+                "lastOdo" to lastOdo,
+                "lastTs" to lastTs,
+                "kmLeft" to lastOdo?.let { it + km - odometer },
+                "daysLeft" to dueTs?.let { ((it - now) / 86_400_000L).toInt() },
+            )
+        }
+    }
+
+    /** Marks the service done now; [odo] = null -> current odometer. */
+    @Synchronized
+    fun serviceDone(key: String, odo: Double?) {
+        prefs.edit()
+            .putString("svc_${key}_odo", (odo ?: odometer).toString())
+            .putLong("svc_${key}_ts", System.currentTimeMillis())
+            .apply()
+    }
+
+    @Synchronized
+    fun setServiceInterval(key: String, km: Int, months: Int) {
+        prefs.edit().putInt("svc_${key}_km", km).putInt("svc_${key}_months", months).apply()
+    }
+
+    // ---------------------------------------------------------------- lists
+
+    @Synchronized
+    fun dailyList(days: Int): List<Map<String, Any?>> {
+        flush(System.currentTimeMillis())
+        val from = System.currentTimeMillis() - (days - 1) * 86_400_000L
+        return db.daily(day(from))
+    }
+
+    @Synchronized
+    fun tripList(limit: Int): List<Map<String, Any?>> {
+        flush(System.currentTimeMillis())
+        return db.trips(limit)
+    }
+
+    @Synchronized
+    fun accelList(): Map<String, Any?> = mapOf(
+        "best100" to db.bestAccel(100),
+        "best60" to db.bestAccel(60),
+        "runs100" to db.accel(100, 20),
+        "runs60" to db.accel(60, 20),
+    )
+
+    private fun day(ts: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(ts))
+}
+
+/** Chevrolet Spark (UzAuto) data from the owner's manual, section 11. */
+object CarSpec {
+    const val DISPLACEMENT_L = 1.249 // B12D2
+    const val FUEL_TANK_L = 35.0
+
+    private const val AFR = 14.7 // stoichiometric, gasoline
+    private const val FUEL_DENSITY = 740.0 // g/L
+    private const val AIR_MOLAR_MASS = 28.97 // g/mol
+    private const val GAS_CONSTANT = 8.314 // J/(mol·K)
+
+    /**
+     * Fuel rate, L/h = MAF · 3600 / (AFR · density).
+     * MAF sensor if present, else speed-density from MAP:
+     *   IMAP = RPM · MAP(kPa) / IAT(K);  MAF(g/s) = IMAP / 120 · VE · Vd(L) · M_air / R
+     */
+    fun fuelRate(v: Map<String, Double>, ve: Double): Double? {
+        val rpm = v["rpm"] ?: return null
+        if (rpm < 300) return 0.0
+        val maf = v["maf"] ?: run {
+            val map = v["map"] ?: return null
+            val iat = v["iat"] ?: return null
+            val imap = rpm * map / (iat + 273.15)
+            imap / 120 * ve * DISPLACEMENT_L * AIR_MOLAR_MASS / GAS_CONSTANT
+        }
+        return maf * 3600 / (AFR * FUEL_DENSITY)
+    }
+}

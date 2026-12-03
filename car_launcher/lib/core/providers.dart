@@ -54,3 +54,13 @@ final obdValuesProvider = Provider<Map<String, double>>((ref) => ref.watch(obdSt
       loading: () => const <String, double>{},
       error: (_, __) => const <String, double>{},
     ));
+
+/// Logbook counters: live from the OBD stream; when disconnected, still the last pushed values.
+final liveLogProvider = Provider<LiveLog>((ref) => ref.watch(obdStateProvider).when(
+      data: (s) => s.log,
+      loading: () => LiveLog.empty,
+      error: (_, __) => LiveLog.empty,
+    ));
+
+/// Car settings (limits, tire, VE). Invalidate after LogApi.setSetting.
+final carSettingsProvider = FutureProvider<CarSettings>((ref) => LogApi.settings());

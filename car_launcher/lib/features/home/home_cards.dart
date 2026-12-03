@@ -8,7 +8,6 @@ import '../../core/widgets/arc_gauge.dart';
 import '../../core/widgets/panel.dart';
 import '../car/car_alert.dart';
 import '../car/car_silhouette.dart';
-import '../obd/fuel.dart';
 import '../obd/obd_screen.dart';
 
 /// Number that glides to the new value instead of jumping.
@@ -259,44 +258,99 @@ class ValueUnit extends StatelessWidget {
   }
 }
 
-class FuelCard extends ConsumerWidget {
-  const FuelCard({super.key});
+String formatKm(double km) {
+  final r = km.round();
+  final str = r.abs().toString();
+  final buf = StringBuffer(r < 0 ? '−' : '');
+  for (var i = 0; i < str.length; i++) {
+    if (i > 0 && (str.length - i) % 3 == 0) buf.write(' ');
+    buf.write(str[i]);
+  }
+  return buf.toString();
+}
+
+/// Today's distance + current trip.
+class TodayCard extends ConsumerWidget {
+  const TodayCard({super.key, this.onTap});
+
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final v = ref.watch(obdValuesProvider);
-    final per100 = fuelPer100Km(v);
-    final lph = fuelRateLph(v);
-    final (value, unit) = per100 != null
-        ? (per100.toStringAsFixed(1), 'л/100км')
-        : lph != null
-            ? (lph.toStringAsFixed(1), 'л/ч')
-            : ('—', '');
-
+    final log = ref.watch(liveLogProvider);
+    final trip = log.tripKm;
     return InfoCard(
-      label: 'РАСХОД',
-      icon: Icons.local_gas_station_rounded,
-      caption: 'мгновенный',
-      child: ValueUnit(value: value, unit: unit),
+      label: 'СЕГОДНЯ',
+      icon: Icons.route_rounded,
+      onTap: onTap,
+      caption: trip == null ? null : 'поездка ${trip.toStringAsFixed(1)} км',
+      child: ValueUnit(value: log.todayKm == null ? '—' : log.todayKm!.toStringAsFixed(1), unit: 'км'),
     );
   }
 }
 
-class EngineCard extends ConsumerWidget {
-  const EngineCard({super.key});
+/// Since the last refuel: km and range left.
+class RefuelCard extends ConsumerWidget {
+  const RefuelCard({super.key, this.onTap});
+
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final v = ref.watch(obdValuesProvider);
-    final load = v['load'];
-    final throttle = v['throttle'];
+    final log = ref.watch(liveLogProvider);
+    final km = log.sinceRefuelKm;
+    final liters = log.sinceRefuelLiters;
+    final range = log.range;
+    final lowFuel = log.fuelLeft != null && log.fuelLeft! < 5;
+
+    String? caption;
+    if (range != null) {
+      caption = 'запас хода ~${range.round()} км';
+    } else if (km != null && liters != null && km > 5) {
+      caption = '${(liters * 100 / km).toStringAsFixed(1)} л/100км';
+    } else if (km == null) {
+      caption = 'добавьте заправку';
+    }
 
     return InfoCard(
-      label: 'ДВИГАТЕЛЬ',
-      icon: Icons.settings_input_component_rounded,
-      caption: throttle == null ? null : 'дроссель ${throttle.round()}%',
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ObdScreen())),
-      child: ValueUnit(value: load == null ? '—' : load.round().toString(), unit: '% нагрузки'),
+      label: 'С ЗАПРАВКИ',
+      icon: Icons.local_gas_station_rounded,
+      onTap: onTap,
+      glow: lowFuel ? AppColors.warning : null,
+      caption: caption,
+      child: ValueUnit(value: km == null ? '—' : formatKm(km), unit: 'км'),
+    );
+  }
+}
+
+/// Oil change countdown: amber below 500 km, red when overdue.
+class OilCard extends ConsumerWidget {
+  const OilCard({super.key, this.onTap});
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final left = ref.watch(liveLogProvider).oilKmLeft;
+    final color = left == null
+        ? AppColors.textPrimary
+        : left < 0
+            ? AppColors.error
+            : left < 500
+                ? AppColors.warning
+                : AppColors.textPrimary;
+
+    return InfoCard(
+      label: 'МАСЛО',
+      icon: Icons.oil_barrel_rounded,
+      onTap: onTap,
+      glow: left != null && left < 500 ? color : null,
+      caption: left == null
+          ? 'отметьте замену'
+          : left < 0
+              ? 'замена просрочена'
+              : 'до замены',
+      child: ValueUnit(value: left == null ? '—' : formatKm(left), unit: 'км', color: color),
     );
   }
 }
