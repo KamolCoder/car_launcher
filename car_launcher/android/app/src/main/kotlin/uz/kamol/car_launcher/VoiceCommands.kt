@@ -50,11 +50,10 @@ object VoiceCommands {
         // ---- apps
         when {
             has(t, "ютуб", "youtube", "you tube", "ютюб") -> return launch(a, AppPackages.YOUTUBE, "YouTube")
-            has(t, "навигатор", "маршрут", "навигац") -> {
+            has(t, "навигатор", "маршрут", "навигац", "карт") -> {
                 val ok = SystemActions.openSplit(a, AppPackages.YANDEX_NAVIGATOR)
                 return Result(if (ok) null else "Яндекс Навигатор не установлен")
             }
-            has(t, "карт") -> return launch(a, AppPackages.YANDEX_MAPS, "Яндекс Карты")
         }
 
         // ---- launcher pages

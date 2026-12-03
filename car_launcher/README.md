@@ -120,7 +120,7 @@ toggle in Настройки). Tap → `VoiceActivity` (translucent, own task) �
 (ru-RU, offline preferred) → `VoiceCommands.kt` → TextToSpeech reply.
 
 - Questions: ТО / масло, расход, температура, напряжение, запас хода / бензин, пробег, ошибки, время.
-- Apps: ютуб, навигатор (split screen), карты, открой музыку.
+- Apps: ютуб, навигатор / карты (Yandex Navigator, split screen), открой музыку.
 - Pages: главная, авто, приборы, состояние, журнал (event channel `car_launcher/voice`).
 - Media: следующий / дальше / переключи, назад / предыдущий, пауза / стоп, играй / продолжи / включи музыку.
 

@@ -14,7 +14,6 @@ import android.util.Log
 
 object AppPackages {
     const val YANDEX_NAVIGATOR = "ru.yandex.yandexnavi"
-    const val YANDEX_MAPS = "ru.yandex.yandexmaps"
     const val YANDEX_MUSIC = "ru.yandex.music"
     const val YOUTUBE = "com.google.android.youtube"
 }
@@ -73,7 +72,6 @@ object SystemActions {
     /** Apps we close on ignition OFF (navigation, media). */
     private val APPS_TO_CLOSE = listOf(
         AppPackages.YANDEX_NAVIGATOR,
-        AppPackages.YANDEX_MAPS,
         AppPackages.YANDEX_MUSIC,
         AppPackages.YOUTUBE,
     )

@@ -48,7 +48,6 @@ class SideDock extends StatelessWidget {
       if (dashboard)
         const _DockItem(Icons.fullscreen_rounded, 'Полный экран', NativeBridge.exitSplit)
       else ...[
-        _DockItem(Icons.map_rounded, 'Карты', () => _launch(context, AppConfig.yandexMaps, 'Яндекс Карты')),
         _DockItem(
           Icons.music_note_rounded,
           'Музыка',
