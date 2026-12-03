@@ -214,6 +214,8 @@ class NativeBridge {
   static Future<bool> isDefaultLauncher() => _bool('isDefaultLauncher');
   static Future<bool> isIgnoringBatteryOptimizations() =>
       _bool('isIgnoringBatteryOptimizations');
+  static Future<bool> isDeviceAdmin() => _bool('isDeviceAdmin');
+  static Future<void> requestDeviceAdmin() => _system.invokeMethod('requestDeviceAdmin');
 
   static Future<void> openNotificationAccessSettings() =>
       _system.invokeMethod('openNotificationAccessSettings');

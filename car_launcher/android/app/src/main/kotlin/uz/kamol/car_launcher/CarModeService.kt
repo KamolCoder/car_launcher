@@ -36,6 +36,12 @@ class CarModeService : Service() {
         /** Cranking the starter drops power for a moment -> ignore short drops. */
         private const val OFF_DEBOUNCE_MS = 8_000L
 
+        /** After pause: let players save state before we close them. */
+        private const val CLEANUP_DELAY_MS = 1_000L
+
+        /** Launcher must be in front (others in background) before killing / locking. */
+        private const val LOCK_DELAY_MS = 1_500L
+
         fun start(context: Context, fromBoot: Boolean) {
             val intent = Intent(context, CarModeService::class.java).putExtra(EXTRA_FROM_BOOT, fromBoot)
             try {
@@ -107,9 +113,21 @@ class CarModeService : Service() {
         handler.postDelayed({ MediaHub.ensureYandexPlaying() }, 1_000)
     }
 
+    /**
+     * Ignition OFF: pause music, back to the launcher (closes split screen), kill background
+     * navigation/media apps, turn the screen off (device admin; otherwise system timeout).
+     */
     private fun runIgnitionOffActions() {
         MediaHub.pause()
-        // Screen: MainActivity clears FLAG_KEEP_SCREEN_ON -> system screen timeout turns it off
+        handler.postDelayed({
+            if (CarState.ignitionOn) return@postDelayed // ignition came back meanwhile
+            SystemActions.closeAppsToHome(this)
+        }, CLEANUP_DELAY_MS)
+        handler.postDelayed({
+            if (CarState.ignitionOn) return@postDelayed
+            SystemActions.killBackgroundApps(this)
+            SystemActions.lockScreen(this)
+        }, CLEANUP_DELAY_MS + LOCK_DELAY_MS)
     }
 
     private fun registerPowerReceiver() {

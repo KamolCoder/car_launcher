@@ -36,6 +36,8 @@ jobs:
           rm -f app/android/app/src/main/kotlin/uz/kamol/car_launcher/*.kt
           cp "$SRC"/android/app/src/main/kotlin/uz/kamol/car_launcher/*.kt \
              app/android/app/src/main/kotlin/uz/kamol/car_launcher/
+          mkdir -p app/android/app/src/main/res/xml
+          cp "$SRC"/android/app/src/main/res/xml/*.xml app/android/app/src/main/res/xml/
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 29/' app/android/app/build.gradle.kts
           grep -n "minSdk" app/android/app/build.gradle.kts
 

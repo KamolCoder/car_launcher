@@ -16,6 +16,7 @@ Copy from this archive over the generated project:
 - `lib/` — whole folder (delete generated `lib/main.dart` first)
 - `android/app/src/main/AndroidManifest.xml`
 - `android/app/src/main/kotlin/uz/kamol/car_launcher/*.kt` (replaces generated `MainActivity.kt`)
+- `android/app/src/main/res/xml/*.xml` (device admin policy)
 
 In `android/app/build.gradle.kts` set:
 
@@ -44,8 +45,12 @@ compact layout; «Полный экран» returns to the home launcher.
 ## Logic
 
 - Charger connected for 1.5 s → ignition ON → launcher to front (wakes screen) → Yandex Music play.
-- Charger gone for 8 s → ignition OFF → pause, screen allowed to sleep (system timeout).
+- Charger gone for 8 s → ignition OFF → pause music → close split screen, launcher to front →
+  kill background processes of Navigator / Maps / Music / YouTube → screen off (`lockNow`, needs
+  «Выключение экрана» = device admin in Settings; without it the system screen timeout applies).
   8 s debounce ignores the power drop while cranking the starter.
+  Without root an app can't clear recents; an app with a running foreground service
+  (Navigator with an active route) may survive `killBackgroundProcesses`.
 
 ## OBD (ELM327 mini)
 

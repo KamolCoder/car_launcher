@@ -22,6 +22,7 @@ class _SetupStatus {
     required this.location,
     required this.defaultLauncher,
     required this.battery,
+    required this.deviceAdmin,
   });
 
   final bool notifications;
@@ -29,6 +30,7 @@ class _SetupStatus {
   final bool location;
   final bool defaultLauncher;
   final bool battery;
+  final bool deviceAdmin;
 }
 
 class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingObserver {
@@ -60,6 +62,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
       _hasLocation(),
       NativeBridge.isDefaultLauncher(),
       NativeBridge.isIgnoringBatteryOptimizations(),
+      NativeBridge.isDeviceAdmin(),
     ]);
     if (!mounted) return;
     setState(() => _status = _SetupStatus(
@@ -68,6 +71,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
           location: r[2],
           defaultLauncher: r[3],
           battery: r[4],
+          deviceAdmin: r[5],
         ));
   }
 
@@ -125,6 +129,12 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                   subtitle: 'Иначе Samsung может выгрузить фоновый сервис. Батарея → «Не ограничено»',
                   ok: s.battery,
                   onFix: NativeBridge.openAppSettings,
+                ),
+                _SetupTile(
+                  title: 'Выключение экрана',
+                  subtitle: 'При выключении зажигания: закрыть навигатор/музыку и сразу погасить экран',
+                  ok: s.deviceAdmin,
+                  onFix: NativeBridge.requestDeviceAdmin,
                 ),
                 const _ObdTile(),
                 const SizedBox(height: 12),

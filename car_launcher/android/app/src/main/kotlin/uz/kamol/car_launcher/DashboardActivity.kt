@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import java.lang.ref.WeakReference
 
 /**
  * Same Flutter UI as MainActivity, but a normal resizeable task (no HOME category),
@@ -17,6 +18,13 @@ class DashboardActivity : BaseCarActivity() {
 
         /** Delay so this activity is resumed full-screen before the adjacent launch. */
         private const val ADJACENT_DELAY_MS = 400L
+
+        private var current = WeakReference<DashboardActivity>(null)
+
+        /** Closes the split-screen task (ignition OFF). */
+        fun finishCurrent() {
+            current.get()?.finishAndRemoveTask()
+        }
 
         fun start(context: Context, adjacentPackage: String) {
             val intent = Intent(context, DashboardActivity::class.java)
@@ -33,6 +41,7 @@ class DashboardActivity : BaseCarActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        current = WeakReference(this)
         pendingPackage = intent?.getStringExtra(EXTRA_ADJACENT_PACKAGE)
     }
 
@@ -50,6 +59,7 @@ class DashboardActivity : BaseCarActivity() {
     }
 
     override fun onDestroy() {
+        if (current.get() === this) current = WeakReference(null)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

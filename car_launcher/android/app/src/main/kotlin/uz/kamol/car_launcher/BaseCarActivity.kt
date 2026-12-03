@@ -183,6 +183,8 @@ abstract class BaseCarActivity : FlutterActivity() {
                 "hasOverlayPermission" -> result.success(SystemActions.hasOverlayPermission(ctx))
                 "isDefaultLauncher" -> result.success(SystemActions.isDefaultLauncher(ctx))
                 "isIgnoringBatteryOptimizations" -> result.success(SystemActions.isIgnoringBatteryOptimizations(ctx))
+                "isDeviceAdmin" -> result.success(SystemActions.isDeviceAdmin(ctx))
+                "requestDeviceAdmin" -> result.success(SystemActions.requestDeviceAdmin(ctx))
                 "openNotificationAccessSettings" -> result.success(SystemActions.openNotificationAccessSettings(ctx))
                 "openOverlaySettings" -> result.success(SystemActions.openOverlaySettings(ctx))
                 "openHomeSettings" -> result.success(SystemActions.openHomeSettings(ctx))
