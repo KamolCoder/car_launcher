@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -34,17 +36,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   bool _setupOk = true;
   final _pages = PageController();
   int _page = 0;
+  StreamSubscription<int>? _voicePages;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _checkSetup();
+    _voicePages = NativeBridge.voicePages().listen((page) {
+      if (_pages.hasClients) _goToPage(page.clamp(0, 4));
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _voicePages?.cancel();
     _pages.dispose();
     super.dispose();
   }

@@ -557,6 +557,7 @@ class NativeBridge {
   static const _ignition = EventChannel('car_launcher/ignition');
   static const _obd = MethodChannel('car_launcher/obd');
   static const _obdState = EventChannel('car_launcher/obd_state');
+  static const _voice = EventChannel('car_launcher/voice');
 
   // Media commands
   static Future<void> play() => _media.invokeMethod('play');
@@ -647,6 +648,14 @@ class NativeBridge {
   static Future<bool> openDialer() => _bool('openDialer');
   static Future<bool> launchApp(String packageName) async =>
       await _system.invokeMethod<bool>('launchApp', {'package': packageName}) ?? false;
+
+  /// Voice prompt (VoiceActivity) over the current screen.
+  static Future<void> startVoice() => _system.invokeMethod('startVoice');
+  static Future<bool> voiceFloating() => _bool('voiceFloating');
+  static Future<void> setVoiceFloating(bool on) => _system.invokeMethod('setVoiceFloating', {'on': on});
+
+  /// Launcher page requested by a voice command (0 = home … 4 = journal).
+  static Stream<int> voicePages() => _voice.receiveBroadcastStream().map((e) => (e as num).toInt());
 
   static Future<bool> _bool(String method) async =>
       await _system.invokeMethod<bool>(method) ?? false;

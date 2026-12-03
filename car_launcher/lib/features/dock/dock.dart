@@ -73,7 +73,7 @@ class SideDock extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, box) {
           // Shrink buttons on short screens (split screen in portrait etc.)
-          final itemCount = 5 + apps.length + 1;
+          final itemCount = 5 + apps.length + 2;
           final size = ((box.maxHeight - 40) / itemCount).clamp(52.0, 72.0);
           return Column(
             children: [
@@ -105,6 +105,7 @@ class SideDock extends StatelessWidget {
               const _DockDivider(),
               for (final item in apps) _DockButton(item: item, size: size),
               const Spacer(),
+              _DockButton(item: const _DockItem(Icons.mic_rounded, 'Голос', NativeBridge.startVoice), size: size),
               _DockButton(item: _DockItem(Icons.settings_rounded, 'Настройки', onSettings), size: size),
             ],
           );

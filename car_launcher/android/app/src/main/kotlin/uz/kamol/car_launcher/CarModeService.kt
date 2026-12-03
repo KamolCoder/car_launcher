@@ -54,6 +54,7 @@ class CarModeService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var receiverRegistered = false
+    private var floatingMic: FloatingMic? = null
 
     private val ignitionOnRunnable = Runnable { onIgnition(true) }
     private val ignitionOffRunnable = Runnable { onIgnition(false) }
@@ -88,6 +89,7 @@ class CarModeService : Service() {
         // Silent sync: no autoplay just because the app was (re)started
         CarState.update(isCharging())
         CarState.readBattery(this)
+        floatingMic = FloatingMic(this).also { it.start() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -99,6 +101,8 @@ class CarModeService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        floatingMic?.stop()
+        floatingMic = null
         if (receiverRegistered) unregisterReceiver(powerReceiver)
         receiverRegistered = false
         super.onDestroy()

@@ -112,3 +112,16 @@ by swiping elsewhere or with the dock.
 - Smooth = 100 − 8·harsh accel/10 km − 8·harsh brake/10 km − 100·share(rpm > 3500);
   harsh = > +9 / < −11 km/h per second.
 - Score = 0.6·Eco + 0.4·Smooth: < 40 red, 40–70 amber, ≥ 70 green.
+
+## Voice commands
+
+Mic button in the dock and a draggable floating mic over other apps (ignition ON, launcher not on screen;
+toggle in Настройки). Tap → `VoiceActivity` (translucent, own task) → Android `SpeechRecognizer`
+(ru-RU, offline preferred) → `VoiceCommands.kt` → TextToSpeech reply.
+
+- Questions: ТО / масло, расход, температура, напряжение, запас хода / бензин, пробег, ошибки, время.
+- Apps: ютуб, навигатор (split screen), карты, открой музыку.
+- Pages: главная, авто, приборы, состояние, журнал (event channel `car_launcher/voice`).
+- Media: следующий / дальше / переключи, назад / предыдущий, пауза / стоп, играй / продолжи / включи музыку.
+
+Offline Russian: Google app → Settings → Voice → Offline speech recognition → Russian.

@@ -138,6 +138,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                   onFix: NativeBridge.requestDeviceAdmin,
                 ),
                 const _ObdTile(),
+                const _VoiceTile(),
                 _NavTile(
                   icon: Icons.directions_car_filled_rounded,
                   title: 'Автомобиль',
@@ -288,6 +289,86 @@ class _SetupTile extends StatelessWidget {
                 style: FilledButton.styleFrom(minimumSize: const Size(180, 64)),
                 child: const Text('Настроить', style: TextStyle(fontSize: 22)),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Voice commands: floating mic over other apps + offline recognition hint.
+class _VoiceTile extends StatefulWidget {
+  const _VoiceTile();
+
+  @override
+  State<_VoiceTile> createState() => _VoiceTileState();
+}
+
+class _VoiceTileState extends State<_VoiceTile> {
+  bool? _floating;
+
+  @override
+  void initState() {
+    super.initState();
+    NativeBridge.voiceFloating().then((v) {
+      if (mounted) setState(() => _floating = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Panel(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.mic_rounded, size: 32, color: AppColors.accent),
+                const SizedBox(width: 16),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Голосовые команды', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
+                      SizedBox(height: 4),
+                      Text(
+                        'Плавающая кнопка микрофона поверх YouTube, Навигатора и других приложений',
+                        style: TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.3),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _floating ?? true,
+                  onChanged: _floating == null
+                      ? null
+                      : (v) {
+                          setState(() => _floating = v);
+                          NativeBridge.setVoiceFloating(v);
+                        },
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Команды: «следующий трек», «назад», «пауза», «играй», «включи ютуб», «навигатор», '
+              '«приборы», «состояние», «сколько до ТО», «какой расход», «температура», «запас хода», «ошибки».\n'
+              'Для работы без интернета: приложение Google → Настройки → Голос → '
+              'Распознавание речи офлайн → скачать «Русский».',
+              style: TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.4),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: NativeBridge.startVoice,
+                icon: const Icon(Icons.mic_none_rounded),
+                label: const Text('Проверить', style: TextStyle(fontSize: 18)),
+              ),
+            ),
           ],
         ),
       ),

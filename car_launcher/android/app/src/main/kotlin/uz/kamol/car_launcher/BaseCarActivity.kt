@@ -25,6 +25,7 @@ abstract class BaseCarActivity : FlutterActivity() {
         private const val OBD_CHANNEL = "car_launcher/obd"
         private const val OBD_STATE_CHANNEL = "car_launcher/obd_state"
         private const val LOG_CHANNEL = "car_launcher/log"
+        private const val VOICE_CHANNEL = "car_launcher/voice"
         private val LOG_MUTATIONS = setOf("setSetting", "setOdometer", "addFuel", "deleteFuel", "serviceDone", "setServiceInterval")
         private const val REQUEST_BLUETOOTH = 4201
     }
@@ -35,6 +36,7 @@ abstract class BaseCarActivity : FlutterActivity() {
     private var carSink: EventChannel.EventSink? = null
     private var mediaListener: ((Map<String, Any?>) -> Unit)? = null
     private var obdListener: ((Map<String, Any?>) -> Unit)? = null
+    private var voiceListener: ((Int) -> Unit)? = null
 
     private val ignitionListener: (Boolean) -> Unit = { on ->
         runOnUiThread {
@@ -68,6 +70,12 @@ abstract class BaseCarActivity : FlutterActivity() {
         CarState.readBattery(this)
         ObdManager.refresh() // Bluetooth permission may have just been granted
         applyScreenFlags(CarState.ignitionOn)
+        AppVisibility.setLauncherVisible(true)
+    }
+
+    override fun onPause() {
+        AppVisibility.setLauncherVisible(false)
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -77,6 +85,8 @@ abstract class BaseCarActivity : FlutterActivity() {
         mediaListener = null
         obdListener?.let { ObdManager.removeListener(it) }
         obdListener = null
+        voiceListener?.let { VoiceBus.removeListener(it) }
+        voiceListener = null
         super.onDestroy()
     }
 
@@ -126,6 +136,30 @@ abstract class BaseCarActivity : FlutterActivity() {
 
             override fun onCancel(arguments: Any?) {
                 carSink = null
+            }
+        })
+
+        // Int: launcher page requested by a voice command
+        EventChannel(messenger, VOICE_CHANNEL).setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                voiceListener?.let { VoiceBus.removeListener(it) }
+                val listener: (Int) -> Unit = { page ->
+                    runOnUiThread {
+                        VoiceBus.pendingPage = null
+                        events.success(page)
+                    }
+                }
+                voiceListener = listener
+                VoiceBus.addListener(listener)
+                VoiceBus.pendingPage?.let {
+                    VoiceBus.pendingPage = null
+                    events.success(it)
+                }
+            }
+
+            override fun onCancel(arguments: Any?) {
+                voiceListener?.let { VoiceBus.removeListener(it) }
+                voiceListener = null
             }
         })
 
@@ -266,6 +300,16 @@ abstract class BaseCarActivity : FlutterActivity() {
                 }
                 "exitSplit" -> {
                     SystemActions.exitSplit(ctx)
+                    result.success(null)
+                }
+                "startVoice" -> {
+                    VoiceActivity.start(ctx)
+                    result.success(null)
+                }
+                "voiceFloating" -> result.success(FloatingMic.isEnabled(ctx))
+                "setVoiceFloating" -> {
+                    FloatingMic.setEnabled(ctx, call.argument<Boolean>("on") ?: true)
+                    AppVisibility.refresh()
                     result.success(null)
                 }
                 else -> result.notImplemented()
