@@ -7,6 +7,7 @@ import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../weather/weather.dart';
+import '../weather/weather_icon.dart';
 
 /// Top bar: big thin clock + date on the left; weather, tablet battery, ignition and OBD on the right.
 class StatusBar extends StatelessWidget {
@@ -148,7 +149,7 @@ class _StatusIcons extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (weather != null && weatherIcon != null) ...[
-          Icon(weatherIcon.$2, size: 24, color: weatherIcon.$3),
+          WeatherIcon(code: weather.code, isDay: weather.isDay, size: 28),
           const SizedBox(width: 6),
           Text(formatTemp(weather.temp), style: textStyle.copyWith(color: AppColors.textPrimary)),
           const SizedBox(width: 22),

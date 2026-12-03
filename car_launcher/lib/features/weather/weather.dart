@@ -8,6 +8,8 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../core/theme.dart';
 
+import 'weather_icon.dart';
+
 class HourForecast {
   const HourForecast({required this.time, required this.temp, required this.code, required this.isDay});
 
@@ -216,12 +218,12 @@ class WeatherPanel extends ConsumerWidget {
       );
     }
 
-    final (description, icon, color) = weatherLook(weather.code, weather.isDay);
+    final (description, _, _) = weatherLook(weather.code, weather.isDay);
 
     final current = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 60, color: color),
+        WeatherIcon(code: weather.code, isDay: weather.isDay, size: 72),
         const SizedBox(width: 18),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -278,7 +280,6 @@ class _HourCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (_, icon, color) = weatherLook(hour.code, hour.isDay);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -287,7 +288,7 @@ class _HourCell extends StatelessWidget {
           style: const TextStyle(fontSize: 15, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
         ),
         const SizedBox(height: 6),
-        Icon(icon, size: 26, color: color),
+        WeatherIcon(code: hour.code, isDay: hour.isDay, size: 34),
         const SizedBox(height: 6),
         Text(
           formatTemp(hour.temp),
