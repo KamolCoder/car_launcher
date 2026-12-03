@@ -39,8 +39,9 @@ jobs:
           mkdir -p app/android/app/src/main/res/xml
           cp "$SRC"/android/app/src/main/res/xml/*.xml app/android/app/src/main/res/xml/
           cp -r "$SRC/assets" app/assets
-          sed -i 's/^  uses-material-design: true/  uses-material-design: true\n  assets:\n    - assets\/car\//' app/pubspec.yaml
+          sed -i 's/^  uses-material-design: true/  uses-material-design: true\n  assets:\n    - assets\/car\/\n    - assets\/radars\//' app/pubspec.yaml
           grep -q "    - assets/car/" app/pubspec.yaml
+          grep -q "    - assets/radars/" app/pubspec.yaml
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 29/' app/android/app/build.gradle.kts
           grep -n "minSdk" app/android/app/build.gradle.kts
 

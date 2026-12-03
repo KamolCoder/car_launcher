@@ -151,6 +151,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                   ),
                   if (granted.isNotEmpty) _GrantedTile(granted),
                   const _VoiceTile(),
+                  const _RadarTile(),
                   const _AndroidHints(),
                 ];
                 return ListView(
@@ -591,6 +592,101 @@ class _WakePhraseDialogState extends State<_WakePhraseDialog> {
           child: const Text('Сохранить'),
         ),
       ],
+    );
+  }
+}
+
+/// Radar warnings: on/off, plain cameras mode, database info.
+class _RadarTile extends StatefulWidget {
+  const _RadarTile();
+
+  @override
+  State<_RadarTile> createState() => _RadarTileState();
+}
+
+class _RadarTileState extends State<_RadarTile> {
+  RadarState? _s;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final s = await NativeBridge.radarState();
+    if (mounted) setState(() => _s = s);
+  }
+
+  Future<void> _set(String key, Object value) async {
+    await NativeBridge.setRadarSetting(key, value);
+    await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _s;
+    return Panel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.speed_rounded, size: 26, color: AppColors.accent),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Радары и камеры', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Text(
+                      s == null || s.count == 0
+                          ? 'Предупреждение при приближении к камере'
+                          : '${s.count} точек по Узбекистану · работает без интернета',
+                      style: const TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.3),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: s?.enabled ?? true,
+                onChanged: s == null ? null : (v) => _set('enabled', v),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Обычные камеры (светофор, полосы)',
+                  style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
+                ),
+              ),
+              SegmentedButton<int>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: const [
+                  ButtonSegment(value: 0, label: Text('Выкл', style: TextStyle(fontSize: 14))),
+                  ButtonSegment(value: 1, label: Text('Значок', style: TextStyle(fontSize: 14))),
+                  ButtonSegment(value: 2, label: Text('Звук', style: TextStyle(fontSize: 14))),
+                ],
+                selected: {s?.cameras ?? 1},
+                onSelectionChanged: s == null || !s.enabled ? null : (v) => _set('cameras', v.first),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Радары: плашка за 400 м в городе и 700 м на трассе, голос и сигнал — только если скорость выше лимита. '
+            'Лимит — из данных камеры, иначе ваш лимит Город/Трасса из настроек «Автомобиль».\n'
+            'Данные: МВД РУз (перечень камер), MapAtlas Camera Index (CC BY 4.0).',
+            style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
+          ),
+        ],
+      ),
     );
   }
 }

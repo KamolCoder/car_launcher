@@ -72,6 +72,7 @@ abstract class BaseCarActivity : FlutterActivity() {
         applyScreenFlags(CarState.ignitionOn)
         AppVisibility.setLauncherVisible(true)
         WakeWord.ensureRunning(this) // a microphone service may only start while we are in the foreground
+        RadarService.ensureRunning(this) // same for a location service
     }
 
     override fun onPause() {
@@ -316,6 +317,11 @@ abstract class BaseCarActivity : FlutterActivity() {
                 }
                 "startVoice" -> {
                     VoiceActivity.start(ctx)
+                    result.success(null)
+                }
+                "radarState" -> result.success(RadarService.stateFor(ctx))
+                "setRadarSetting" -> {
+                    RadarSettings.set(ctx, call.argument<String>("key") ?: "", call.argument<Any>("value"))
                     result.success(null)
                 }
                 "wakeState" -> result.success(WakeWord.state(ctx))
