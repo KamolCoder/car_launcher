@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// Chevrolet Spark (white) rendered from tool/car_art (PNG, 1920 × 1180 = design box 960 × 590 at 2×).
-/// [color] = car state: tints the floor glow and the headlight DRL strip drawn over the picture.
+/// Chevrolet Spark (white), photo processed by tool/car_art/photo.py (PNG 1920 × 1120 = design box 960 × 560 at 2×).
+/// [color] = car state: tints the floor glow and the headlight glow drawn over the picture.
 class CarSilhouette extends StatelessWidget {
   const CarSilhouette({super.key, required this.color});
 
@@ -34,55 +34,53 @@ class CarSilhouette extends StatelessWidget {
   }
 }
 
-/// Floor glow (behind the picture) or DRL strip (in front), in the picture's design coordinates.
+/// Floor shadow + glow (behind the picture) or headlight glow (in front), in design coordinates.
 class _CarOverlayPainter extends CustomPainter {
   _CarOverlayPainter(this.color, {required this.floor});
 
   static const designWidth = 960.0;
-  static const designHeight = 590.0;
+  static const designHeight = 560.0;
 
-  /// Paths were traced in a 960 × 620 crop; the picture starts at y = 20.
-  static const _top = 20.0;
+  /// Headlight lenses in the photo (design coordinates) and glow radius.
+  static const _headlights = [(Offset(348, 262), 26.0), (Offset(58, 270), 12.0)];
 
   final Color color;
   final bool floor;
+
+  static void _ellipse(Canvas canvas, Offset c, double rx, double ry, List<Color> colors) {
+    canvas
+      ..save()
+      ..translate(c.dx, c.dy)
+      ..scale(1, ry / rx)
+      ..drawCircle(
+        Offset.zero,
+        rx,
+        Paint()..shader = RadialGradient(colors: colors).createShader(Rect.fromCircle(center: Offset.zero, radius: rx)),
+      )
+      ..restore();
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final scale = size.width / designWidth;
     canvas
       ..save()
-      ..scale(scale)
-      ..translate(0, -_top);
+      ..scale(scale);
     if (floor) {
-      canvas
-        ..save()
-        ..translate(500, 560)
-        ..scale(1, 0.09)
-        ..drawCircle(
-          Offset.zero,
-          520,
-          Paint()
-            ..shader = RadialGradient(colors: [color.withValues(alpha: 0.45), color.withValues(alpha: 0)])
-                .createShader(Rect.fromCircle(center: Offset.zero, radius: 520)),
-        )
-        ..restore();
+      // Soft state-colored glow on the floor, then a dark contact shadow under the car.
+      _ellipse(canvas, const Offset(485, 500), 470, 44, [color.withValues(alpha: 0.42), color.withValues(alpha: 0)]);
+      _ellipse(canvas, const Offset(470, 492), 400, 22, [Colors.black.withValues(alpha: 0.55), Colors.black.withValues(alpha: 0)]);
     } else {
-      // Along the lower edge of the right headlight
-      final drl = Path()
-        ..moveTo(254, 404)
-        ..quadraticBezierTo(392, 374, 476, 278)
-        ..lineTo(479, 284)
-        ..quadraticBezierTo(398, 382, 258, 409)
-        ..close();
-      canvas
-        ..drawPath(
-          drl,
+      for (final (c, r) in _headlights) {
+        canvas.drawCircle(
+          c,
+          r,
           Paint()
-            ..color = color.withValues(alpha: 0.8)
-            ..maskFilter = MaskFilter.blur(BlurStyle.normal, 6 / scale),
-        )
-        ..drawPath(drl, Paint()..color = Color.lerp(color, Colors.white, 0.35)!);
+            ..blendMode = BlendMode.plus
+            ..shader = RadialGradient(colors: [color.withValues(alpha: 0.55), color.withValues(alpha: 0)])
+                .createShader(Rect.fromCircle(center: c, radius: r)),
+        );
+      }
     }
     canvas.restore();
   }
