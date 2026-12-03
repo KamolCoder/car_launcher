@@ -198,7 +198,7 @@ class _WeatherPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     for (var i = 0; i < count; i++) {
       final x = from + i * s;
-      final y = 74 + (i.isOdd ? 6 : 0);
+      final y = 74.0 + (i.isOdd ? 6 : 0);
       canvas.drawLine(Offset(x + 3, y), Offset(x + 3 - length * 0.35, y + length), paint);
     }
   }
