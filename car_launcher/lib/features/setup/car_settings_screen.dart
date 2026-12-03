@@ -24,21 +24,21 @@ class CarSettingsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: 80,
-        title: const Text('Автомобиль', style: TextStyle(fontSize: 30)),
+        toolbarHeight: 56,
+        title: const Text('Автомобиль', style: TextStyle(fontSize: 22)),
       ),
       body: settings.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => Center(child: Text('Ошибка: $e')),
         data: (s) => ListView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(16),
           children: [
             _Row(
               title: 'Одометр',
               subtitle: 'Введите пробег с панели приборов — дальше он считается сам',
               trailing: Text(
                 log.odometer == null ? '—' : '${formatKm(log.odometer!)} км',
-                style: const TextStyle(fontSize: 24, fontFeatures: AppText.tabular),
+                style: const TextStyle(fontSize: 20, fontFeatures: AppText.tabular),
               ),
               onTap: () async {
                 final km = await askNumber(context, 'Пробег по панели приборов, км', initial: log.odometer);
@@ -51,8 +51,8 @@ class CarSettingsScreen extends ConsumerWidget {
                   'и пробег на 1% меньше — поправка применяется к журналу',
               trailing: SegmentedButton<int>(
                 segments: const [
-                  ButtonSegment(value: 13, label: Text('155/80 R13', style: TextStyle(fontSize: 18))),
-                  ButtonSegment(value: 14, label: Text('155/70 R14', style: TextStyle(fontSize: 18))),
+                  ButtonSegment(value: 13, label: Text('155/80 R13', style: TextStyle(fontSize: 15))),
+                  ButtonSegment(value: 14, label: Text('155/70 R14', style: TextStyle(fontSize: 15))),
                 ],
                 selected: {s.tire},
                 onSelectionChanged: (v) => _set(ref, 'tire', v.first),
@@ -64,7 +64,7 @@ class CarSettingsScreen extends ConsumerWidget {
                   'Цена из последней заправки запоминается',
               trailing: Text(
                 s.fuelPrice > 0 ? '${formatKm(s.fuelPrice)} сум/л' : '—',
-                style: const TextStyle(fontSize: 24, fontFeatures: AppText.tabular),
+                style: const TextStyle(fontSize: 20, fontFeatures: AppText.tabular),
               ),
               onTap: () async {
                 final price = await askNumber(context, 'Цена бензина, сум/л', initial: s.fuelPrice > 0 ? s.fuelPrice : null);
@@ -90,7 +90,7 @@ class CarSettingsScreen extends ConsumerWidget {
               title: 'Калибровка расхода (VE)',
               subtitle: 'Наполнение цилиндров для расчёта расхода через MAP. '
                   'Подсказка точного значения появится в Журнале → Заправки после двух полных баков',
-              trailing: Text(s.ve.toStringAsFixed(3), style: const TextStyle(fontSize: 24, fontFeatures: AppText.tabular)),
+              trailing: Text(s.ve.toStringAsFixed(3), style: const TextStyle(fontSize: 20, fontFeatures: AppText.tabular)),
               onTap: () async {
                 final ve = await askNumber(context, 'VE (0.40–1.20)', initial: null);
                 if (ve != null) await _set(ref, 've', ve);
@@ -114,24 +114,24 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: 8),
       child: GestureDetector(
         onTap: onTap,
         child: Panel(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
             children: [
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
-                    Text(subtitle, style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.3)),
+                    Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Text(subtitle, style: const TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.3)),
                   ],
                 ),
               ),
-              const SizedBox(width: 20),
+              const SizedBox(width: 16),
               trailing,
             ],
           ),
@@ -155,20 +155,20 @@ class _Stepper extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         IconButton.outlined(
-          iconSize: 30,
+          iconSize: 22,
           onPressed: value - step >= min ? () => onChanged(value - step) : null,
           icon: const Icon(Icons.remove_rounded),
         ),
         SizedBox(
-          width: 80,
+          width: 64,
           child: Text(
             '$value',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 28, fontFeatures: AppText.tabular),
+            style: const TextStyle(fontSize: 22, fontFeatures: AppText.tabular),
           ),
         ),
         IconButton.outlined(
-          iconSize: 30,
+          iconSize: 22,
           onPressed: () => onChanged(value + step),
           icon: const Icon(Icons.add_rounded),
         ),

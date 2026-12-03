@@ -6,6 +6,7 @@ import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/panel.dart';
+import '../../core/widgets/two_columns.dart';
 import '../obd/obd_screen.dart';
 import 'car_settings_screen.dart';
 
@@ -91,112 +92,203 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
   @override
   Widget build(BuildContext context) {
     final s = _status;
+    final permissions = s == null
+        ? const <_Permission>[]
+        : [
+            _Permission('Доступ к уведомлениям', 'Трек, обложка и управление Яндекс Музыкой', s.notifications,
+                NativeBridge.openNotificationAccessSettings),
+            _Permission('Поверх других приложений', 'Автозапуск лаунчера и музыки при включении зажигания', s.overlay,
+                NativeBridge.openOverlaySettings),
+            _Permission('Геолокация', 'Скорость по GPS', s.location, _fixLocation),
+            _Permission('Лаунчер по умолчанию', 'Кнопка «Домой» и загрузка планшета открывают Car Launcher',
+                s.defaultLauncher, NativeBridge.openHomeSettings),
+            _Permission('Батарея: без ограничений',
+                'Иначе Samsung может выгрузить фоновый сервис. Батарея → «Не ограничено»', s.battery,
+                NativeBridge.openAppSettings),
+            _Permission('Выключение экрана',
+                'При выключении зажигания: закрыть навигатор/музыку и сразу погасить экран', s.deviceAdmin,
+                NativeBridge.requestDeviceAdmin),
+          ];
+    final missing = permissions.where((p) => !p.ok).toList();
+    final granted = permissions.where((p) => p.ok).toList();
+
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: 80,
-        title: const Text('Настройки', style: TextStyle(fontSize: 30)),
+        toolbarHeight: 56,
+        title: const Text('Настройки', style: TextStyle(fontSize: 22)),
       ),
       body: s == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(24),
-              children: [
-                _SetupTile(
-                  title: 'Доступ к уведомлениям',
-                  subtitle: 'Трек, обложка и управление Яндекс Музыкой',
-                  ok: s.notifications,
-                  onFix: NativeBridge.openNotificationAccessSettings,
-                ),
-                _SetupTile(
-                  title: 'Поверх других приложений',
-                  subtitle: 'Автозапуск лаунчера и музыки при включении зажигания',
-                  ok: s.overlay,
-                  onFix: NativeBridge.openOverlaySettings,
-                ),
-                _SetupTile(
-                  title: 'Геолокация',
-                  subtitle: 'Скорость по GPS',
-                  ok: s.location,
-                  onFix: _fixLocation,
-                ),
-                _SetupTile(
-                  title: 'Лаунчер по умолчанию',
-                  subtitle: 'Кнопка «Домой» и загрузка планшета открывают Car Launcher',
-                  ok: s.defaultLauncher,
-                  onFix: NativeBridge.openHomeSettings,
-                ),
-                _SetupTile(
-                  title: 'Батарея: без ограничений',
-                  subtitle: 'Иначе Samsung может выгрузить фоновый сервис. Батарея → «Не ограничено»',
-                  ok: s.battery,
-                  onFix: NativeBridge.openAppSettings,
-                ),
-                _SetupTile(
-                  title: 'Выключение экрана',
-                  subtitle: 'При выключении зажигания: закрыть навигатор/музыку и сразу погасить экран',
-                  ok: s.deviceAdmin,
-                  onFix: NativeBridge.requestDeviceAdmin,
-                ),
-                const _ObdTile(),
-                const _VoiceTile(),
-                _NavTile(
-                  icon: Icons.directions_car_filled_rounded,
-                  title: 'Автомобиль',
-                  subtitle: 'Одометр, шины R13/R14, лимиты скорости, калибровка расхода',
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const CarSettingsScreen()),
+          : LayoutBuilder(
+              builder: (context, box) {
+                final tiles = <Widget>[
+                  for (final p in missing) _PermissionTile(p),
+                  const _ObdTile(),
+                  _SettingsTile(
+                    icon: const Icon(Icons.directions_car_filled_rounded, color: AppColors.accent, size: 26),
+                    title: 'Автомобиль',
+                    subtitle: 'Одометр, шины, цена бензина, лимиты скорости, калибровка расхода',
+                    trailing: _TileButton(
+                      'Открыть',
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const CarSettingsScreen()),
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                const Panel(
-                  child: Text(
-                    'Также в настройках Android:\n'
-                    '• Экран блокировки → «Нет» или «Провести» (иначе экран не разблокируется сам)\n'
-                    '• Тайм-аут экрана → 30 сек–1 мин (экран гаснет после выключения зажигания)',
-                    style: TextStyle(fontSize: 20, height: 1.5, color: AppColors.textSecondary),
-                  ),
-                ),
-              ],
+                  if (granted.isNotEmpty) _GrantedTile(granted),
+                  const _VoiceTile(),
+                  const _AndroidHints(),
+                ];
+                return ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [TwoColumns(wide: box.maxWidth >= 900, children: tiles)],
+                );
+              },
             ),
     );
   }
 }
 
-class _NavTile extends StatelessWidget {
-  const _NavTile({required this.icon, required this.title, required this.subtitle, required this.onTap});
+class _Permission {
+  const _Permission(this.title, this.subtitle, this.ok, this.onFix);
 
-  final IconData icon;
   final String title;
   final String subtitle;
-  final VoidCallback onTap;
+  final bool ok;
+  final VoidCallback onFix;
+}
+
+/// Compact settings row: icon · title/subtitle · trailing control.
+class _SettingsTile extends StatelessWidget {
+  const _SettingsTile({required this.icon, required this.title, required this.subtitle, this.trailing});
+
+  final Widget icon;
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+    return Panel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        children: [
+          icon,
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(subtitle, style: const TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.3)),
+              ],
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 12), trailing!],
+        ],
+      ),
+    );
+  }
+}
+
+class _TileButton extends StatelessWidget {
+  const _TileButton(this.label, this.onPressed);
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+      ),
+      child: Text(label, style: const TextStyle(fontSize: 16)),
+    );
+  }
+}
+
+class _PermissionTile extends StatelessWidget {
+  const _PermissionTile(this.p);
+
+  final _Permission p;
+
+  @override
+  Widget build(BuildContext context) {
+    return _SettingsTile(
+      icon: const Icon(Icons.error_rounded, color: AppColors.error, size: 26),
+      title: p.title,
+      subtitle: p.subtitle,
+      trailing: _TileButton('Настроить', p.onFix),
+    );
+  }
+}
+
+/// All granted permissions folded into one row; tap to expand.
+class _GrantedTile extends StatefulWidget {
+  const _GrantedTile(this.items);
+
+  final List<_Permission> items;
+
+  @override
+  State<_GrantedTile> createState() => _GrantedTileState();
+}
+
+class _GrantedTileState extends State<_GrantedTile> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final all = widget.items.length == 6;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() => _open = !_open),
       child: Panel(
-        padding: const EdgeInsets.all(20),
-        child: Row(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(icon, color: AppColors.accent, size: 40),
-            const SizedBox(width: 20),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text(subtitle, style: const TextStyle(fontSize: 18, color: AppColors.textSecondary)),
-                ],
-              ),
+            Row(
+              children: [
+                const Icon(Icons.check_circle_rounded, color: AppColors.ok, size: 26),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    all ? 'Все разрешения выданы' : 'Выдано разрешений: ${widget.items.length} из 6',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: AppColors.textSecondary),
+              ],
             ),
-            FilledButton(
-              onPressed: onTap,
-              style: FilledButton.styleFrom(minimumSize: const Size(180, 64)),
-              child: const Text('Открыть', style: TextStyle(fontSize: 22)),
-            ),
+            if (_open)
+              for (final p in widget.items)
+                Padding(
+                  padding: const EdgeInsets.only(left: 40, top: 8),
+                  child: Text('✓ ${p.title}', style: const TextStyle(fontSize: 15, color: AppColors.textSecondary)),
+                ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AndroidHints extends StatelessWidget {
+  const _AndroidHints();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Panel(
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Text(
+        'Также в настройках Android:\n'
+        '• Экран блокировки → «Нет» или «Провести» (иначе экран не разблокируется сам)\n'
+        '• Тайм-аут экрана → 30 сек–1 мин (экран гаснет после выключения зажигания)',
+        style: TextStyle(fontSize: 14, height: 1.4, color: AppColors.textSecondary),
       ),
     );
   }
@@ -212,85 +304,13 @@ class _ObdTile extends ConsumerWidget {
           loading: () => ObdState.unknown,
           error: (_, __) => ObdState.unknown,
         );
-    final details = [s.deviceName ?? 'ELM327 по Bluetooth', obdStatusText(s)].join(' · ');
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Panel(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          children: [
-            Icon(Icons.directions_car_rounded, color: obdStatusColor(s), size: 40),
-            const SizedBox(width: 20),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('OBD-адаптер', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text(details, style: const TextStyle(fontSize: 18, color: AppColors.textSecondary)),
-                ],
-              ),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ObdScreen()),
-              ),
-              style: FilledButton.styleFrom(minimumSize: const Size(180, 64)),
-              child: const Text('Открыть', style: TextStyle(fontSize: 22)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SetupTile extends StatelessWidget {
-  const _SetupTile({
-    required this.title,
-    required this.subtitle,
-    required this.ok,
-    required this.onFix,
-  });
-
-  final String title;
-  final String subtitle;
-  final bool ok;
-  final VoidCallback onFix;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Panel(
-        padding: const EdgeInsets.all(20),
-        child: Row(
-          children: [
-            Icon(
-              ok ? Icons.check_circle_rounded : Icons.error_rounded,
-              color: ok ? AppColors.ok : AppColors.error,
-              size: 40,
-            ),
-            const SizedBox(width: 20),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 4),
-                  Text(subtitle, style: const TextStyle(fontSize: 18, color: AppColors.textSecondary)),
-                ],
-              ),
-            ),
-            if (!ok)
-              FilledButton(
-                onPressed: onFix,
-                style: FilledButton.styleFrom(minimumSize: const Size(180, 64)),
-                child: const Text('Настроить', style: TextStyle(fontSize: 22)),
-              ),
-          ],
-        ),
+    return _SettingsTile(
+      icon: Icon(Icons.directions_car_rounded, color: obdStatusColor(s), size: 26),
+      title: 'OBD-адаптер',
+      subtitle: [s.deviceName ?? 'ELM327 по Bluetooth', obdStatusText(s)].join(' · '),
+      trailing: _TileButton(
+        'Открыть',
+        () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ObdScreen())),
       ),
     );
   }
@@ -317,60 +337,58 @@ class _VoiceTileState extends State<_VoiceTile> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Panel(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.mic_rounded, size: 32, color: AppColors.accent),
-                const SizedBox(width: 16),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Голосовые команды', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
-                      SizedBox(height: 4),
-                      Text(
-                        'Плавающая кнопка микрофона поверх YouTube, Навигатора и других приложений',
-                        style: TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.3),
-                      ),
-                    ],
-                  ),
+    return Panel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.mic_rounded, size: 26, color: AppColors.accent),
+              const SizedBox(width: 14),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Голосовые команды', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                    SizedBox(height: 2),
+                    Text(
+                      'Плавающая кнопка микрофона поверх других приложений',
+                      style: TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.3),
+                    ),
+                  ],
                 ),
-                Switch(
-                  value: _floating ?? true,
-                  onChanged: _floating == null
-                      ? null
-                      : (v) {
-                          setState(() => _floating = v);
-                          NativeBridge.setVoiceFloating(v);
-                        },
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Команды: «следующий трек», «назад», «пауза», «играй», «включи ютуб», «навигатор», '
-              '«приборы», «состояние», «сколько до ТО», «какой расход», «температура», «запас хода», «ошибки».\n'
-              'Для работы без интернета: приложение Google → Настройки → Голос → '
-              'Распознавание речи офлайн → скачать «Русский».',
-              style: TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.4),
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                onPressed: NativeBridge.startVoice,
-                icon: const Icon(Icons.mic_none_rounded),
-                label: const Text('Проверить', style: TextStyle(fontSize: 18)),
               ),
+              Switch(
+                value: _floating ?? true,
+                onChanged: _floating == null
+                    ? null
+                    : (v) {
+                        setState(() => _floating = v);
+                        NativeBridge.setVoiceFloating(v);
+                      },
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Команды: «следующий трек», «назад», «пауза», «играй», «включи ютуб», «навигатор», '
+            '«приборы», «состояние», «сколько до ТО», «какой расход», «температура», «запас хода», «ошибки».\n'
+            'Без интернета: приложение Google → Настройки → Голос → '
+            'Распознавание речи офлайн → скачать «Русский».',
+            style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: NativeBridge.startVoice,
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 38)),
+              icon: const Icon(Icons.mic_none_rounded, size: 20),
+              label: const Text('Проверить', style: TextStyle(fontSize: 15)),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -8,6 +8,7 @@ import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/arc_gauge.dart';
 import '../../core/widgets/panel.dart';
+import '../../core/widgets/two_columns.dart';
 import 'dtc_codes.dart';
 import 'health_rules.dart';
 
@@ -22,6 +23,8 @@ class HealthPage extends ConsumerStatefulWidget {
 class _HealthPageState extends ConsumerState<HealthPage> {
   int _tab = 0;
 
+  static const _titles = ['ПАРАМЕТРЫ', 'ТРЕНДЫ', 'КОДЫ ОШИБОК'];
+
   @override
   Widget build(BuildContext context) {
     final obd = ref.watch(obdStateProvider).when(
@@ -31,60 +34,48 @@ class _HealthPageState extends ConsumerState<HealthPage> {
         );
     final report = evaluateHealth(obd);
 
-    final right = Panel(
-      padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(_tab == 0 ? 'ПАРАМЕТРЫ' : 'ТРЕНДЫ', style: AppText.label),
-              const Spacer(),
-              SegmentedButton<int>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('Сейчас', style: TextStyle(fontSize: 18))),
-                  ButtonSegment(value: 1, label: Text('Тренды', style: TextStyle(fontSize: 18))),
-                ],
-                selected: {_tab},
-                onSelectionChanged: (s) => setState(() => _tab = s.first),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Expanded(child: _tab == 0 ? _ReadingsList(report: report) : const _Trends()),
-        ],
-      ),
-    );
-
     return LayoutBuilder(
       builder: (context, box) {
-        if (box.maxWidth < 900) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(height: 200, child: _IndexPanel(report: report, horizontal: true)),
-              const SizedBox(height: 14),
-              Expanded(child: right),
-            ],
-          );
-        }
-        return Row(
+        final wide = box.maxWidth >= 900;
+        final Widget body = switch (_tab) {
+          0 => _ReadingsList(report: report, wide: wide),
+          1 => const _Trends(),
+          _ => _DtcPanel(dtc: obd.dtc, connected: obd.connected),
+        };
+        return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
-              width: math.min(420, box.maxWidth * 0.34),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(flex: 5, child: _IndexPanel(report: report)),
-                  const SizedBox(height: 20),
-                  Expanded(flex: 6, child: _DtcPanel(dtc: obd.dtc, connected: obd.connected)),
-                ],
+            _IndexStrip(report: report, dtc: obd.dtc, onDtcTap: () => setState(() => _tab = 2)),
+            const SizedBox(height: 12),
+            Expanded(
+              child: Panel(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Text(_titles[_tab], style: AppText.label),
+                        const Spacer(),
+                        SegmentedButton<int>(
+                          showSelectedIcon: false,
+                          style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                          segments: const [
+                            ButtonSegment(value: 0, label: Text('Сейчас', style: TextStyle(fontSize: 16))),
+                            ButtonSegment(value: 1, label: Text('Тренды', style: TextStyle(fontSize: 16))),
+                            ButtonSegment(value: 2, label: Text('Ошибки', style: TextStyle(fontSize: 16))),
+                          ],
+                          selected: {_tab},
+                          onSelectionChanged: (s) => setState(() => _tab = s.first),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(child: body),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(width: 20),
-            Expanded(child: right),
           ],
         );
       },
@@ -94,11 +85,13 @@ class _HealthPageState extends ConsumerState<HealthPage> {
 
 // ------------------------------------------------------------------ index
 
-class _IndexPanel extends StatelessWidget {
-  const _IndexPanel({required this.report, this.horizontal = false});
+/// Thin strip: small index ring · grade and note · trouble-code chip (opens the "Ошибки" tab).
+class _IndexStrip extends StatelessWidget {
+  const _IndexStrip({required this.report, required this.dtc, required this.onDtcTap});
 
   final HealthReport report;
-  final bool horizontal;
+  final DtcState dtc;
+  final VoidCallback onDtcTap;
 
   @override
   Widget build(BuildContext context) {
@@ -106,50 +99,99 @@ class _IndexPanel extends StatelessWidget {
     final note = !report.connected
         ? 'Подключите OBD-адаптер'
         : report.idleReady
-            ? '${report.problems.length} замечаний'
+            ? (report.problems.isEmpty ? 'Замечаний нет' : 'Замечаний: ${report.problems.length}')
             : 'Для полной оценки прогрейте мотор и постойте на холостом ~1 мин';
-
-    final ring = AspectRatio(
-      aspectRatio: 1,
-      child: ArcGauge(
-        fraction: (report.index ?? 0) / 100,
-        color: color,
-        child: Center(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(report.index?.toString() ?? '—', style: AppText.display.copyWith(fontSize: 84, color: color)),
-                const SizedBox(height: 4),
-                Text(report.grade, style: const TextStyle(fontSize: 22, color: AppColors.textPrimary)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-
-    final caption = Column(
-      crossAxisAlignment: horizontal ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Text('СОСТОЯНИЕ АВТО', style: AppText.label),
-        const SizedBox(height: 6),
-        Text(
-          note,
-          textAlign: horizontal ? TextAlign.start : TextAlign.center,
-          style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.3),
-        ),
-      ],
-    );
 
     return Panel(
       glow: report.status == HealthStatus.bad ? AppColors.error : null,
-      padding: const EdgeInsets.all(20),
-      child: horizontal
-          ? Row(children: [ring, const SizedBox(width: 24), Expanded(child: caption)])
-          : Column(children: [Expanded(child: Center(child: ring)), const SizedBox(height: 10), caption]),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: SizedBox(
+        height: 60,
+        child: Row(
+          children: [
+            SizedBox.square(
+              dimension: 60,
+              child: ArcGauge(
+                fraction: (report.index ?? 0) / 100,
+                color: color,
+                strokeFactor: 0.09,
+                child: Center(
+                  child: Text(
+                    report.index?.toString() ?? '—',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: color, fontFeatures: AppText.tabular),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text('СОСТОЯНИЕ АВТО', style: AppText.label),
+                      const SizedBox(width: 10),
+                      Text(report.grade, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: color)),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    note,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, color: AppColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            if (report.connected) ...[
+              const SizedBox(width: 12),
+              _DtcChip(dtc: dtc, onTap: onDtcTap),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DtcChip extends StatelessWidget {
+  const _DtcChip({required this.dtc, required this.onTap});
+
+  final DtcState dtc;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final stored = dtc.stored;
+    final pending = (dtc.pending ?? const <String>[]).where((c) => !(stored ?? const []).contains(c)).length;
+    final (IconData icon, Color color, String text) = stored == null
+        ? (Icons.hourglass_empty_rounded, AppColors.textTertiary, 'Читаю коды…')
+        : stored.isNotEmpty
+            ? (Icons.warning_rounded, AppColors.error, 'Ошибки: ${stored.length}')
+            : pending > 0
+                ? (Icons.info_rounded, AppColors.warning, 'Ожидающие: $pending')
+                : (Icons.verified_rounded, AppColors.ok, 'Ошибок нет');
+    return Material(
+      color: color.withValues(alpha: 0.12),
+      shape: StadiumBorder(side: BorderSide(color: color.withValues(alpha: 0.5))),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: color, size: 20),
+              const SizedBox(width: 8),
+              Text(text, style: TextStyle(fontSize: 15, color: color, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -157,9 +199,10 @@ class _IndexPanel extends StatelessWidget {
 // ------------------------------------------------------------------ readings
 
 class _ReadingsList extends StatelessWidget {
-  const _ReadingsList({required this.report});
+  const _ReadingsList({required this.report, required this.wide});
 
   final HealthReport report;
+  final bool wide;
 
   @override
   Widget build(BuildContext context) {
@@ -168,10 +211,28 @@ class _ReadingsList extends StatelessWidget {
     }
     // Problems first, then the rest in the original order
     final items = [...report.problems, ...report.items.where((i) => !report.problems.contains(i))];
-    return ListView.separated(
-      itemCount: items.length,
-      separatorBuilder: (_, __) => const Divider(height: 1, color: AppColors.glassBorder),
-      itemBuilder: (context, i) => _ReadingTile(item: items[i]),
+    if (!wide) {
+      return ListView.separated(
+        itemCount: items.length,
+        separatorBuilder: (_, __) => const Divider(height: 1, color: AppColors.glassBorder),
+        itemBuilder: (context, i) => _ReadingTile(item: items[i]),
+      );
+    }
+    return ListView(
+      children: [
+        TwoColumns(
+          wide: true,
+          gap: 28,
+          runGap: 0,
+          children: [
+            for (final item in items)
+              DecoratedBox(
+                decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: AppColors.glassBorder))),
+                child: _ReadingTile(item: item),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -185,7 +246,7 @@ class _ReadingTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = healthColor(item.status);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -206,14 +267,14 @@ class _ReadingTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(item.title, style: const TextStyle(fontSize: 20, color: AppColors.textPrimary)),
+                    Text(item.title, style: const TextStyle(fontSize: 18, color: AppColors.textPrimary)),
                     if (item.hint != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 3),
                         child: Text(
                           item.hint!,
                           style: TextStyle(
-                            fontSize: 15,
+                            fontSize: 14,
                             height: 1.3,
                             color: item.status == HealthStatus.ok ? AppColors.textSecondary : color,
                           ),
@@ -229,7 +290,7 @@ class _ReadingTile extends StatelessWidget {
                   Text(
                     item.value,
                     style: TextStyle(
-                      fontSize: 24,
+                      fontSize: 22,
                       fontWeight: FontWeight.w500,
                       fontFeatures: AppText.tabular,
                       color: item.status == HealthStatus.ok || item.status == HealthStatus.unknown
@@ -244,7 +305,7 @@ class _ReadingTile extends StatelessWidget {
           ),
           if (item.bar?.value != null)
             Padding(
-              padding: const EdgeInsets.only(left: 26, top: 10),
+              padding: const EdgeInsets.only(left: 26, top: 8),
               child: SizedBox(height: 14, child: CustomPaint(painter: _NormBarPainter(item.bar!))),
             ),
         ],
@@ -352,22 +413,17 @@ class _DtcPanel extends StatelessWidget {
       );
     }
 
-    return Panel(
-      glow: stored.isNotEmpty ? AppColors.error : null,
-      padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
-      child: Column(
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              const Text('ОШИБКИ', style: AppText.label),
-              if (dtc.readAt != null) ...[
-                const SizedBox(width: 10),
-                Text(
-                  '${dtc.readAt!.hour.toString().padLeft(2, '0')}:${dtc.readAt!.minute.toString().padLeft(2, '0')}',
-                  style: const TextStyle(fontSize: 14, color: AppColors.textTertiary),
-                ),
-              ],
+              Text(
+                dtc.readAt == null
+                    ? 'Коды из памяти ЭБУ (режимы 03 и 07)'
+                    : 'Прочитано в ${dtc.readAt!.hour.toString().padLeft(2, '0')}:${dtc.readAt!.minute.toString().padLeft(2, '0')}',
+                style: const TextStyle(fontSize: 14, color: AppColors.textTertiary),
+              ),
               const Spacer(),
               IconButton(
                 tooltip: 'Прочитать заново',
@@ -391,13 +447,12 @@ class _DtcPanel extends StatelessWidget {
                 label: const Text('Сбросить ошибки', style: TextStyle(fontSize: 18)),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.error,
-                  minimumSize: const Size.fromHeight(52),
+                  minimumSize: const Size.fromHeight(48),
                 ),
               ),
             ),
         ],
-      ),
-    );
+      );
   }
 }
 
