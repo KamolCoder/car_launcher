@@ -226,6 +226,15 @@ class VoiceActivity : Activity() {
             Log.w(TAG, "Command failed", e)
             VoiceCommands.Result("Не получилось выполнить команду")
         }
+        result.launch?.let { pkg ->
+            // Close the prompt first, then open the app: otherwise closing our task can bring the launcher back.
+            status.text = "Открываю…"
+            mic.ok = true
+            SystemActions.launchFromVoice(this, pkg)
+            finishAndRemoveTask()
+            overridePendingTransition(0, 0)
+            return
+        }
         val reply = result.reply
         if (reply == null) {
             status.text = "Готово"
