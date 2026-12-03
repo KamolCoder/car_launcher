@@ -6,16 +6,20 @@ class AppConfig {
   static const yandexMaps = 'ru.yandex.yandexmaps';
   static const youtube = 'com.google.android.youtube';
 
-  // --- Engine (Chevrolet Spark M300, B12D1 1.25 L) for MAP-based fuel rate ---
+  // --- Chevrolet Spark (UzAuto), owner's manual, section 11 "Technical data" ---
 
-  /// Engine displacement, liters (B12D1 = 1.206, B10D1 = 0.995).
-  static const engineDisplacementL = 1.206;
+  /// Engine B12D2, 1249 cm³.
+  static const engineDisplacementL = 1.249;
 
-  /// Volumetric efficiency 0..1. Calibrate: VE_new = VE_old * real_liters / computed_liters per tank.
+  /// Volumetric efficiency 0..1 for MAP-based fuel rate.
+  /// Calibrate: VE_new = VE_old * real_liters / computed_liters per tank.
   static const volumetricEfficiency = 0.80;
 
-  /// Rev limit zone start on the RPM gauge.
-  static const redlineRpm = 5500;
+  /// Max power at 6200 (MT) / 6400 (AT) rpm -> red zone on the RPM gauge.
+  static const redlineRpm = 6200;
+
+  /// Fuel tank, liters.
+  static const fuelTankL = 35.0;
 
   static String appName(String? packageName) {
     if (packageName == null) return '';
