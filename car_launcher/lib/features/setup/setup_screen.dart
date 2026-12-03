@@ -10,6 +10,7 @@ import '../../core/theme.dart';
 import '../../core/widgets/panel.dart';
 import '../../core/widgets/two_columns.dart';
 import '../obd/obd_screen.dart';
+import '../dock/dock_settings_screen.dart';
 import 'car_settings_screen.dart';
 
 class SetupScreen extends ConsumerStatefulWidget {
@@ -134,6 +135,17 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                       'Открыть',
                       () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const CarSettingsScreen()),
+                      ),
+                    ),
+                  ),
+                  _SettingsTile(
+                    icon: const Icon(Icons.view_sidebar_rounded, color: AppColors.accent, size: 26),
+                    title: 'Кнопки слева',
+                    subtitle: 'Добавить, убрать и переставить кнопки дока, в том числе любые приложения',
+                    trailing: _TileButton(
+                      'Открыть',
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const DockSettingsScreen()),
                       ),
                     ),
                   ),

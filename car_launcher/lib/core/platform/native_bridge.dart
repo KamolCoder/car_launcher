@@ -646,6 +646,23 @@ class NativeBridge {
   static Future<void> exitSplit() => _system.invokeMethod('exitSplit');
 
   static Future<bool> openDialer() => _bool('openDialer');
+
+  /// Launchable apps on the tablet: [{package, label}], sorted by name.
+  static Future<List<({String package, String label})>> installedApps() async {
+    final list = await _system.invokeListMethod<Object?>('installedApps') ?? const [];
+    return [
+      for (final e in list)
+        if (e is Map) (package: e['package'] as String, label: e['label'] as String),
+    ];
+  }
+
+  /// App icon as PNG bytes, null if the app is not installed.
+  static Future<Uint8List?> appIcon(String packageName, {int size = 96}) =>
+      _system.invokeMethod<Uint8List>('appIcon', {'package': packageName, 'size': size});
+
+  /// Dock layout as a JSON array of item ids; null = default layout.
+  static Future<String?> dockItems() => _system.invokeMethod<String>('dockItems');
+  static Future<void> setDockItems(String? json) => _system.invokeMethod('setDockItems', {'json': json});
   static Future<bool> launchApp(String packageName) async =>
       await _system.invokeMethod<bool>('launchApp', {'package': packageName}) ?? false;
 

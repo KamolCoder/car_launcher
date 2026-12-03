@@ -294,6 +294,17 @@ abstract class BaseCarActivity : FlutterActivity() {
                     val pkg = call.argument<String>("package")
                     result.success(pkg != null && SystemActions.launchApp(ctx, pkg))
                 }
+                "installedApps" -> InstalledApps.list(ctx) { result.success(it) }
+                "appIcon" -> {
+                    val pkg = call.argument<String>("package")
+                    val size = call.argument<Int>("size") ?: 96
+                    if (pkg == null) result.success(null) else InstalledApps.icon(ctx, pkg, size) { result.success(it) }
+                }
+                "dockItems" -> result.success(InstalledApps.dockItems(ctx))
+                "setDockItems" -> {
+                    InstalledApps.setDockItems(ctx, call.argument<String>("json"))
+                    result.success(null)
+                }
                 "isDashboard" -> result.success(isDashboard)
                 "openSplit" -> {
                     val pkg = call.argument<String>("package")

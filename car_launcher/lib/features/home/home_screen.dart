@@ -11,6 +11,7 @@ import '../../core/widgets/app_background.dart';
 import '../../core/widgets/panel.dart';
 import '../car/car_alert.dart';
 import '../dock/dock.dart';
+import '../dock/dock_config.dart';
 import '../health/health_page.dart';
 import '../journal/journal_page.dart';
 import '../music/music_panel.dart';
@@ -43,6 +44,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _checkSetup();
+    DockConfig.instance.load();
     _voicePages = NativeBridge.voicePages().listen((page) {
       if (_pages.hasClients) _goToPage(page.clamp(0, 4));
     });
