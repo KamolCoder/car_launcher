@@ -465,6 +465,17 @@ class TripEntry {
     required this.liters,
     required this.maxSpeed,
     required this.seconds,
+    this.odoStart,
+    this.odoEnd,
+    this.movingSeconds,
+    this.idleSeconds,
+    this.harshAccel,
+    this.harshBrake,
+    this.highRpmSeconds,
+    this.maxRpm,
+    this.maxCoolant,
+    this.score,
+    this.speeds = const [],
   });
 
   final DateTime start;
@@ -475,6 +486,29 @@ class TripEntry {
 
   /// Engine running time.
   final double seconds;
+
+  // Details (null for trips recorded before they were added)
+  final double? odoStart;
+  final double? odoEnd;
+  final double? movingSeconds;
+
+  /// Engine running, speed < 2 km/h.
+  final double? idleSeconds;
+  final int? harshAccel;
+  final int? harshBrake;
+
+  /// Time above 3500 rpm.
+  final double? highRpmSeconds;
+  final double? maxRpm;
+  final double? maxCoolant;
+
+  /// Driving style 0-100 (same formula as the 20-min score), null under 2 km.
+  final double? score;
+
+  /// Speed every 10 s, km/h.
+  final List<int> speeds;
+
+  bool get hasDetails => movingSeconds != null;
 }
 
 class FuelEntry {
@@ -568,6 +602,9 @@ class CarSettings {
 
   /// Home driving widget: 'l100' (consumption) or 'range' (km left on the fuel).
   String get ecoView => m['ecoView'] as String? ?? 'l100';
+
+  /// Home page theme: 'classic' (music + round gauge) or 'sport' (info screen + tachometer with a needle).
+  String get homeTheme => m['homeTheme'] as String? ?? 'classic';
   int get activeLimit => limitMode == 'highway' ? limitHighway : limitCity;
 }
 
@@ -656,6 +693,20 @@ class LogApi {
             liters: _d(m['liters']) ?? 0,
             maxSpeed: _d(m['maxSpeed']) ?? 0,
             seconds: _d(m['seconds']) ?? 0,
+            odoStart: _d(m['odo_start']),
+            odoEnd: _d(m['odo_end']),
+            movingSeconds: _d(m['moving_s']),
+            idleSeconds: _d(m['idle_s']),
+            harshAccel: _d(m['harsh_accel'])?.round(),
+            harshBrake: _d(m['harsh_brake'])?.round(),
+            highRpmSeconds: _d(m['high_rpm_s']),
+            maxRpm: _d(m['max_rpm']),
+            maxCoolant: _d(m['max_coolant']),
+            score: _d(m['score']),
+            speeds: [
+              for (final v in (m['speeds'] as String? ?? '').split(','))
+                if (int.tryParse(v) != null) int.parse(v),
+            ],
           ),
       ];
 

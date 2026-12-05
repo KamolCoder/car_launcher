@@ -1,5 +1,6 @@
 package uz.kamol.car_launcher
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
 import java.text.SimpleDateFormat
@@ -26,8 +27,15 @@ object TripRecorder {
     private const val MAX_SAMPLE_GAP_MS = 5_000L
     private const val FLUSH_INTERVAL_MS = 30_000L
 
-    /** Trips shorter than this are dropped. */
+    /** Trips shorter than this are not stored. */
     private const val MIN_TRIP_KM = 0.1
+
+    /** App restarted with the ignition on within this time after the last save -> continue that trip. */
+    private const val RESUME_WINDOW_MS = 10 * 60_000L
+    private const val SPEED_SAMPLE_MS = 10_000L
+    private const val MAX_SPEED_SAMPLES = 4_320 // 12 h
+    private const val HIGH_RPM = 3500.0
+    private const val MOVING_KMH = 2.0
 
     // Tire circumference: ECU speed is calibrated for the stock tire (155/80 R13).
     //   R13 155/80: d = 13·25.4 + 2·155·0.80 = 578.2 mm
@@ -69,13 +77,26 @@ object TripRecorder {
     private var lastSpeed = 0.0
     private var pid31SeenThisSession = false
 
-    // current trip
+    // current trip; the DB row is created once it reaches MIN_TRIP_KM (no empty trips)
+    private var tripActive = false
     private var tripId = -1L
     private var tripStart = 0L
     private var tripKm = 0.0
     private var tripLiters = 0.0
     private var tripSeconds = 0.0
     private var tripMaxSpeed = 0.0
+    private var tripOdoStart = 0.0
+    private var tripMoving = 0.0
+    private var tripIdle = 0.0
+    private var tripHighRpm = 0.0
+    private var tripMaxRpm = 0.0
+    private var tripMaxCoolant: Double? = null
+    private var tripAccelBase = 0 // EcoMonitor totals at trip start
+    private var tripBrakeBase = 0
+    private var tripAccelPrev = 0 // counts carried over from a resumed trip
+    private var tripBrakePrev = 0
+    private val tripSpeeds = ArrayList<Int>()
+    private var lastSpeedSampleTs = 0L
 
     // acceleration
     private enum class Accel { IDLE, ARMED, RUNNING }
@@ -95,6 +116,8 @@ object TripRecorder {
             totalFuel = prefs.getString("total_fuel", null)?.toDoubleOrNull() ?: 0.0
             lastPid31 = prefs.getString("last_pid31", null)?.toDoubleOrNull()
             lastAccel100 = db.accel(100, 1).firstOrNull()?.get("seconds") as Double?
+            // Old versions created a row at ignition ON: drop empty leftovers (keep a trip that may be resumed)
+            db.deleteShortTrips(MIN_TRIP_KM, prefs.getLong("open_trip", -1L))
             initialized = true
         }
         // Outside our lock: CarState calls listeners under its own lock (avoids lock-order inversion)
@@ -136,6 +159,7 @@ object TripRecorder {
         "tolerance" to prefs.getInt("tolerance", 5),
         "fuelPrice" to prefs.getFloat("fuel_price", 0f).toDouble(),
         "ecoView" to prefs.getString("eco_view", "l100"),
+        "homeTheme" to prefs.getString("home_theme", "classic"),
         "veAuto" to prefs.getBoolean("ve_auto", true),
         "veLastRatio" to prefs.getFloat("ve_last_ratio", 0f).toDouble().takeIf { it > 0 },
         "veAutoTs" to prefs.getLong("ve_auto_ts", 0L).takeIf { it > 0 },
@@ -153,6 +177,7 @@ object TripRecorder {
             "tolerance" -> e.putInt("tolerance", (value as Number).toInt())
             "fuelPrice" -> e.putFloat("fuel_price", (value as Number).toFloat().coerceAtLeast(0f))
             "ecoView" -> e.putString("eco_view", value as String)
+            "homeTheme" -> e.putString("home_theme", value as String)
             "veAuto" -> e.putBoolean("ve_auto", value as Boolean)
         }
         e.apply()
@@ -185,15 +210,32 @@ object TripRecorder {
                 val hours = dt / 3_600_000.0
                 val km = (speed + lastSpeed) / 2 * hours * tireFactor
                 val liters = (values["fuelRate"] ?: 0.0) * hours
-                val running = (values["rpm"] ?: 0.0) > 300
+                val rpm = values["rpm"] ?: 0.0
+                val running = rpm > 300
                 addDistance(km, liters, if (running) dt / 1000.0 else 0.0, toTrip = true)
+                if (tripActive) {
+                    val sec = dt / 1000.0
+                    if (speed >= MOVING_KMH) tripMoving += sec else if (running) tripIdle += sec
+                    if (rpm > HIGH_RPM) tripHighRpm += sec
+                }
                 updateAccel(speedTs, speed, lastSpeedTs, lastSpeed)
             } else {
                 updateAccel(speedTs, speed, 0L, speed)
             }
-            if (tripId >= 0) tripMaxSpeed = max(tripMaxSpeed, speed * tireFactor)
+            if (tripActive) {
+                tripMaxSpeed = max(tripMaxSpeed, speed * tireFactor)
+                if (speedTs - lastSpeedSampleTs >= SPEED_SAMPLE_MS && tripSpeeds.size < MAX_SPEED_SAMPLES) {
+                    tripSpeeds.add((speed * tireFactor).toInt())
+                    lastSpeedSampleTs = speedTs
+                }
+            }
             lastSpeedTs = speedTs
             lastSpeed = speed
+        }
+
+        if (tripActive) {
+            values["rpm"]?.let { tripMaxRpm = max(tripMaxRpm, it) }
+            values["coolant"]?.let { tripMaxCoolant = max(tripMaxCoolant ?: it, it) }
         }
 
         if (now - lastFlush > FLUSH_INTERVAL_MS) flush(now)
@@ -219,7 +261,7 @@ object TripRecorder {
         pendKm += km
         pendLiters += liters
         pendSeconds += seconds
-        if (toTrip && tripId >= 0) {
+        if (toTrip && tripActive) {
             tripKm += km
             tripLiters += liters
             tripSeconds += seconds
@@ -239,31 +281,102 @@ object TripRecorder {
             .putString("odometer", odometer.toString())
             .putString("total_fuel", totalFuel.toString())
             .apply()
-        if (tripId >= 0) db.updateTrip(tripId, now, tripKm, tripLiters, tripMaxSpeed, tripSeconds)
+        if (tripActive) saveTrip(now)
     }
 
     // ---------------------------------------------------------------- trips
 
     @Synchronized
     private fun startTrip() {
-        if (!initialized || tripId >= 0) return
-        tripStart = System.currentTimeMillis()
-        tripId = db.insertTrip(tripStart)
+        if (!initialized || tripActive) return
+        val now = System.currentTimeMillis()
+        tripActive = true
+        tripId = -1L
+        tripStart = now
         tripKm = 0.0
         tripLiters = 0.0
         tripSeconds = 0.0
         tripMaxSpeed = 0.0
+        tripOdoStart = odometer
+        tripMoving = 0.0
+        tripIdle = 0.0
+        tripHighRpm = 0.0
+        tripMaxRpm = 0.0
+        tripMaxCoolant = null
+        tripAccelBase = EcoMonitor.totalAccel
+        tripBrakeBase = EcoMonitor.totalBrake
+        tripAccelPrev = 0
+        tripBrakePrev = 0
+        tripSpeeds.clear()
+        lastSpeedSampleTs = 0L
+
+        // The app was restarted while driving (process killed with the ignition on): continue that trip
+        val open = prefs.getLong("open_trip", -1L)
+        if (open < 0) return
+        val t = db.trip(open)
+        if (t == null || now - (t["end"] as Long) > RESUME_WINDOW_MS) {
+            prefs.edit().remove("open_trip").apply()
+            return
+        }
+        fun d(k: String) = t[k] as Double?
+        tripId = open
+        tripStart = t["start"] as Long
+        tripKm = d("km") ?: 0.0
+        tripLiters = d("liters") ?: 0.0
+        tripSeconds = d("seconds") ?: 0.0
+        tripMaxSpeed = d("maxSpeed") ?: 0.0
+        tripOdoStart = d("odo_start") ?: (odometer - tripKm)
+        tripMoving = d("moving_s") ?: 0.0
+        tripIdle = d("idle_s") ?: 0.0
+        tripHighRpm = d("high_rpm_s") ?: 0.0
+        tripMaxRpm = d("max_rpm") ?: 0.0
+        tripMaxCoolant = d("max_coolant")
+        tripAccelPrev = d("harsh_accel")?.toInt() ?: 0
+        tripBrakePrev = d("harsh_brake")?.toInt() ?: 0
+        (t["speeds"] as String?)?.split(',')?.mapNotNullTo(tripSpeeds) { it.toIntOrNull() }
     }
 
     @Synchronized
     private fun endTrip() {
         if (!initialized) return
-        val now = System.currentTimeMillis()
-        flush(now)
-        if (tripId >= 0 && tripKm < MIN_TRIP_KM) db.deleteTrip(tripId)
+        flush(System.currentTimeMillis())
+        tripActive = false
         tripId = -1L
+        prefs.edit().remove("open_trip").apply()
         lastSpeedTs = 0L
         accel = Accel.IDLE
+    }
+
+    /** Insert the trip row once it reaches MIN_TRIP_KM, then keep it updated. */
+    private fun saveTrip(now: Long) {
+        if (tripId < 0 && tripKm < MIN_TRIP_KM) return
+        val harshAccel = tripAccelPrev + (EcoMonitor.totalAccel - tripAccelBase)
+        val harshBrake = tripBrakePrev + (EcoMonitor.totalBrake - tripBrakeBase)
+        val v = ContentValues().apply {
+            put("start", tripStart)
+            put("end", now)
+            put("km", tripKm)
+            put("liters", tripLiters)
+            put("max_speed", tripMaxSpeed)
+            put("seconds", tripSeconds)
+            put("odo_start", tripOdoStart)
+            put("odo_end", odometer)
+            put("moving_s", tripMoving)
+            put("idle_s", tripIdle)
+            put("harsh_accel", harshAccel)
+            put("harsh_brake", harshBrake)
+            put("high_rpm_s", tripHighRpm)
+            put("max_rpm", tripMaxRpm.takeIf { it > 0 })
+            put("max_coolant", tripMaxCoolant)
+            put("score", EcoMonitor.tripScore(tripKm, tripMoving + tripIdle, tripLiters, harshAccel, harshBrake, tripHighRpm))
+            put("speeds", tripSpeeds.joinToString(","))
+        }
+        if (tripId < 0) {
+            tripId = db.insertTrip(v)
+            prefs.edit().putLong("open_trip", tripId).apply()
+        } else {
+            db.updateTrip(tripId, v)
+        }
     }
 
     // ---------------------------------------------------------------- 0-100
@@ -327,9 +440,9 @@ object TripRecorder {
             "odometer" to odometer,
             "odometerSet" to prefs.contains("odometer_set"),
             "todayKm" to todayFlushedKm(now) + pendKm,
-            "tripKm" to if (tripId >= 0) tripKm else null,
-            "tripLiters" to if (tripId >= 0) tripLiters else null,
-            "tripSeconds" to if (tripId >= 0) tripSeconds else null,
+            "tripKm" to if (tripActive) tripKm else null,
+            "tripLiters" to if (tripActive) tripLiters else null,
+            "tripSeconds" to if (tripActive) tripSeconds else null,
             "sinceRefuelKm" to fuel.sinceKm,
             "sinceRefuelLiters" to fuel.sinceLiters,
             "fuelLeft" to fuel.left,

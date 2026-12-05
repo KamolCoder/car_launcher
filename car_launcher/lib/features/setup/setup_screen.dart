@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../home/sport/sport_home.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
@@ -127,6 +128,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                 final tiles = <Widget>[
                   for (final p in missing) _PermissionTile(p),
                   const _ObdTile(),
+                  const _ThemeTile(),
                   _SettingsTile(
                     icon: const Icon(Icons.directions_car_filled_rounded, color: AppColors.accent, size: 26),
                     title: 'Автомобиль',
@@ -202,6 +204,39 @@ class _SettingsTile extends StatelessWidget {
           ),
           if (trailing != null) ...[const SizedBox(width: 12), trailing!],
         ],
+      ),
+    );
+  }
+}
+
+/// Home page theme: Классика (music + round gauge) / Спорт (info screen + tachometer with a needle).
+class _ThemeTile extends ConsumerWidget {
+  const _ThemeTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = ref.watch(carSettingsProvider).when(
+          data: (s) => s.homeTheme,
+          loading: () => HomeTheme.classic,
+          error: (_, __) => HomeTheme.classic,
+        );
+    return _SettingsTile(
+      icon: const Icon(Icons.palette_rounded, color: AppColors.accent, size: 26),
+      title: 'Тема главного экрана',
+      subtitle: theme == HomeTheme.sport
+          ? 'Спорт: экран со вкладками и тахометр со стрелкой'
+          : 'Классика: музыка и круглый спидометр',
+      trailing: SegmentedButton<String>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: HomeTheme.classic, label: Text('Классика', style: TextStyle(fontSize: 16))),
+          ButtonSegment(value: HomeTheme.sport, label: Text('Спорт', style: TextStyle(fontSize: 16))),
+        ],
+        selected: {theme},
+        onSelectionChanged: (v) async {
+          await LogApi.setSetting('homeTheme', v.first);
+          ref.invalidate(carSettingsProvider);
+        },
       ),
     );
   }

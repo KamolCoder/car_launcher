@@ -21,6 +21,7 @@ import '../weather/weather.dart';
 import 'eco_bar.dart';
 import 'home_cards.dart';
 import 'overspeed_overlay.dart';
+import 'sport/sport_home.dart';
 import 'status_bar.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -138,7 +139,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                     controller: _pages,
                                     onPageChanged: (i) => setState(() => _page = i),
                                     children: [
-                                      compact ? _compactHome(gap) : _wideHome(gap),
+                                      _home(compact, gap),
                                       _titled(
                                         compact,
                                         gap,
@@ -176,6 +177,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           Expanded(child: child),
         ],
       );
+
+  /// Home page in the theme chosen in the settings.
+  Widget _home(bool compact, double gap) {
+    final theme = ref.watch(carSettingsProvider).when(
+          data: (s) => s.homeTheme,
+          loading: () => HomeTheme.classic,
+          error: (_, __) => HomeTheme.classic,
+        );
+    if (theme == HomeTheme.sport) return SportHome(compact: compact, gap: gap);
+    return compact ? _compactHome(gap) : _wideHome(gap);
+  }
 
   /// Full screen: big music | big speed + driving style.
   Widget _wideHome(double gap) => Column(

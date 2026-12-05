@@ -10,6 +10,8 @@ import '../../core/theme.dart';
 import '../../core/widgets/panel.dart';
 import '../home/home_cards.dart';
 
+part 'trip_details.dart';
+
 const _tabular = AppText.tabular;
 const _months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
@@ -357,7 +359,8 @@ class _TripsTab extends StatelessWidget {
     return _Loader<(List<TripEntry>, List<FuelEntry>, CarSettings)>(
       load: () async => (await LogApi.tripList(100), await LogApi.fuelList(), await LogApi.settings()),
       builder: (context, data, _) {
-        final (trips, fuel, settings) = data;
+        final (all, fuel, settings) = data;
+        final trips = [for (final t in all) if (t.km >= 0.1) t];
         if (trips.isEmpty) return const _Empty('Поездок пока нет. Поездка = от включения до выключения зажигания.');
         return ListView.separated(
           itemCount: trips.length,
@@ -369,7 +372,10 @@ class _TripsTab extends StatelessWidget {
             final per100 = t.km > 1 ? t.liters * 100 / t.km : null;
             final price = priceAt(t.start, fuel, settings.fuelPrice);
             final cost = price > 0 && t.liters > 0 ? t.liters * price : null;
-            return Panel(
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => showTripDetails(context, t, price),
+              child: Panel(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
               child: Row(
                 children: [
@@ -392,7 +398,9 @@ class _TripsTab extends StatelessWidget {
                   _Stat(value: t.maxSpeed.toStringAsFixed(0), unit: 'км/ч макс'),
                   _Stat(value: per100 == null ? '—' : per100.toStringAsFixed(1), unit: 'л/100км'),
                   _Stat(value: cost == null ? '—' : formatKm(cost), unit: 'сум'),
+                  const Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
                 ],
+              ),
               ),
             );
           },
