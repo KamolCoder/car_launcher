@@ -95,7 +95,7 @@ class ObdState {
   final List<int> supportedPids;
 
   /// Keys: rpm, speed (km/h), map (kPa), maf (g/s), throttle (%), load (%), coolant (°C), iat (°C),
-  /// timing (°), fuel (%), voltage (V, ATRV).
+  /// timing (°), fuel (%), voltage (V, ATRV), readiness (PID 01 bytes B<<16 | C<<8 | D).
   final Map<String, double> values;
   final bool hasPermission;
 
@@ -298,7 +298,7 @@ class OilTopUps {
 }
 
 class DtcState {
-  const DtcState({this.stored, this.pending, this.readAt, this.message});
+  const DtcState({this.stored, this.pending, this.readAt, this.message, this.freezeDtc, this.freeze = const {}});
 
   static const empty = DtcState();
 
@@ -310,11 +310,20 @@ class DtcState {
   /// Result of the last clear request.
   final String? message;
 
+  /// Freeze frame (mode 02): the code that stored it and the live-value keys at that moment.
+  final String? freezeDtc;
+  final Map<String, double> freeze;
+
   factory DtcState.fromMap(Map<Object?, Object?> m) => DtcState(
         stored: (m['stored'] as List?)?.cast<String>(),
         pending: (m['pending'] as List?)?.cast<String>(),
         readAt: m['ts'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['ts'] as num).toInt()),
         message: m['message'] as String?,
+        freezeDtc: (m['freeze'] as Map?)?['dtc'] as String?,
+        freeze: {
+          for (final e in (((m['freeze'] as Map?)?['values'] as Map?) ?? const {}).entries)
+            e.key as String: (e.value as num).toDouble(),
+        },
       );
 }
 

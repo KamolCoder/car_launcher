@@ -71,6 +71,9 @@ object ObdManager {
 
     private const val DTC_INTERVAL_MS = 5 * 60_000L
 
+    /** Freeze-frame PIDs: rpm, speed, coolant, load, MAP, trims, throttle, IAT, timing, fuel system. */
+    private val FREEZE_PIDS = listOf(0x0C, 0x0D, 0x05, 0x04, 0x0B, 0x06, 0x07, 0x11, 0x0F, 0x0E, 0x03)
+
     private const val MAX_SPEED_KMH = 250.0
     private const val MAX_SPEED_CHANGE_KMH_S = 15.0
 
@@ -106,6 +109,9 @@ object ObdManager {
     private var dtcPending: List<String>? = null
     private var dtcTs = 0L
     private var dtcMessage: String? = null
+
+    /** Mode 02 frame 0: the DTC that stored it + conditions at that moment (null = none / not read). */
+    private var freezeFrame: Map<String, Any?>? = null
 
     @Volatile
     private var dtcReadRequested = false
@@ -219,6 +225,7 @@ object ObdManager {
                 "pending" to dtcPending?.let { ArrayList(it) },
                 "ts" to if (dtcTs == 0L) null else dtcTs,
                 "message" to dtcMessage,
+                "freeze" to freezeFrame?.let { HashMap(it) },
             ),
         )
     }
@@ -361,10 +368,12 @@ object ObdManager {
                 try {
                     val stored = readCodes(elm, 0x03, can)
                     val pending = readCodes(elm, 0x07, can)
+                    val freeze = if (stored.isNotEmpty()) readFreezeFrame(elm) else null
                     synchronized(this) {
                         dtcStored = stored
                         dtcPending = pending
                         dtcTs = lastDtcRead
+                        freezeFrame = freeze
                     }
                     publish()
                 } catch (e: ElmTimeout) {
@@ -389,7 +398,12 @@ object ObdManager {
                     if (pid == null) {
                         readVoltage(elm)?.let { update["voltage"] = it }
                     } else {
-                        query01(elm, pid.pid)?.let(pid.decode)?.let {
+                        val data = query01(elm, pid.pid)
+                        // PID 01 bytes B-D = readiness monitors (supported / incomplete), kept as one number
+                        if (pid.pid == 0x01 && data != null && data.size >= 4) {
+                            update["readiness"] = ((data[1] shl 16) or (data[2] shl 8) or data[3]).toDouble()
+                        }
+                        data?.let(pid.decode)?.let {
                             if (pid.key == "speed") {
                                 val now = System.currentTimeMillis()
                                 val ok = speedGuard.accept(it, now)
@@ -532,6 +546,36 @@ object ObdManager {
         return codes.toList()
     }
 
+    /** Mode 02 reply "42 PID FRAME data..." -> data bytes, frame 0 only. Null for NO DATA. */
+    private fun query02(elm: Elm, pid: Int): IntArray? {
+        val raw = elm.send("02%02X00".format(pid))
+        val prefix = "42%02X00".format(pid)
+        for (line in lines(raw)) {
+            val hex = line.replace(" ", "").uppercase()
+            if (!hex.startsWith(prefix)) continue
+            val data = HEX_PREFIX.find(hex.substring(prefix.length))?.value ?: continue
+            val n = data.length / 2
+            if (n == 0) continue
+            return IntArray(n) { data.substring(it * 2, it * 2 + 2).toInt(16) }
+        }
+        return null
+    }
+
+    /**
+     * Freeze frame 0: PID 02 = the DTC that triggered it, then the conditions at that moment
+     * with the same decoders as live data. Null when the ECU stored nothing.
+     */
+    private fun readFreezeFrame(elm: Elm): Map<String, Any?>? {
+        val code = query02(elm, 0x02)?.takeIf { it.size >= 2 }?.let { decodeDtc("%02X%02X".format(it[0], it[1])) }
+        val values = HashMap<String, Double>()
+        for (pid in FREEZE_PIDS) {
+            val p = PIDS.firstOrNull { it.pid == pid } ?: continue
+            query02(elm, pid)?.let(p.decode)?.let { values[p.key] = it }
+        }
+        if (code == null && values.isEmpty()) return null
+        return mapOf("dtc" to code, "values" to values, "ts" to System.currentTimeMillis())
+    }
+
     /** "0133" -> "P0133": bits 7-6 of the first byte = P/C/B/U. */
     private fun decodeDtc(hex: String): String? {
         val v = hex.toIntOrNull(16) ?: return null
@@ -550,6 +594,7 @@ object ObdManager {
             } catch (e: ElmTimeout) {
                 false
             }
+            if (ok) synchronized(this) { freezeFrame = null }
             if (ok) "Ошибки сброшены" else "ЭБУ не принял сброс (заглушите мотор, зажигание оставьте)"
         }
         synchronized(this) { dtcMessage = message }

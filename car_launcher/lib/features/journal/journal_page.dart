@@ -22,6 +22,16 @@ String _duration(double seconds) {
 
 String _sum(double v) => '${formatKm(v)} сум';
 
+/// Price per liter at [t]: the last refuel with a price before it, else the current price setting.
+/// Trip cost = computed liters · price.
+double priceAt(DateTime t, List<FuelEntry> fuel, double fallback) {
+  FuelEntry? best;
+  for (final f in fuel) {
+    if (f.price > 0 && !f.ts.isAfter(t) && (best == null || f.ts.isAfter(best.ts))) best = f;
+  }
+  return best?.price ?? fallback;
+}
+
 /// Selected journal tab; home cards set it before switching to the journal page.
 final journalTab = ValueNotifier<int>(0);
 
@@ -166,14 +176,25 @@ class _MileageTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final log = ref.watch(liveLogProvider);
-    return _Loader<List<DailyEntry>>(
-      load: () => LogApi.dailyList(30),
-      builder: (context, days, reload) {
+    return _Loader<(List<DailyEntry>, List<FuelEntry>, CarSettings)>(
+      load: () async => (await LogApi.dailyList(31), await LogApi.fuelList(), await LogApi.settings()),
+      builder: (context, data, reload) {
+        final (days, fuel, settings) = data;
         final now = DateTime.now();
         final today = DateTime(now.year, now.month, now.day);
         double since(DateTime from) => days.where((d) => !d.day.isBefore(from)).fold(0.0, (a, d) => a + d.km);
-        final week = since(today.subtract(Duration(days: today.weekday - 1)));
-        final month = since(DateTime(now.year, now.month));
+        // Fuel cost per day = computed liters · price of the last refuel before that day
+        double costSince(DateTime from) => days
+            .where((d) => !d.day.isBefore(from))
+            .fold(0.0, (a, d) => a + d.liters * priceAt(d.day.add(const Duration(hours: 23)), fuel, settings.fuelPrice));
+        String? costCaption(DateTime from) {
+          final c = costSince(from);
+          return c > 0 ? '≈ ${_sum(c)}' : null;
+        }
+        final weekStart = today.subtract(Duration(days: today.weekday - 1));
+        final monthStart = DateTime(now.year, now.month);
+        final week = since(weekStart);
+        final month = since(monthStart);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -206,6 +227,7 @@ class _MileageTab extends ConsumerWidget {
                     child: InfoCard(
                       label: 'СЕГОДНЯ',
                       icon: Icons.today_rounded,
+                      caption: costCaption(today),
                       child: ValueUnit(value: (log.todayKm ?? 0).toStringAsFixed(1), unit: 'км'),
                     ),
                   ),
@@ -215,6 +237,7 @@ class _MileageTab extends ConsumerWidget {
                     child: InfoCard(
                       label: 'НЕДЕЛЯ',
                       icon: Icons.date_range_rounded,
+                      caption: costCaption(weekStart),
                       child: ValueUnit(value: week.toStringAsFixed(0), unit: 'км'),
                     ),
                   ),
@@ -224,6 +247,7 @@ class _MileageTab extends ConsumerWidget {
                     child: InfoCard(
                       label: 'МЕСЯЦ',
                       icon: Icons.calendar_month_rounded,
+                      caption: costCaption(monthStart),
                       child: ValueUnit(value: month.toStringAsFixed(0), unit: 'км'),
                     ),
                   ),
@@ -330,9 +354,10 @@ class _TripsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _Loader<List<TripEntry>>(
-      load: () => LogApi.tripList(100),
-      builder: (context, trips, _) {
+    return _Loader<(List<TripEntry>, List<FuelEntry>, CarSettings)>(
+      load: () async => (await LogApi.tripList(100), await LogApi.fuelList(), await LogApi.settings()),
+      builder: (context, data, _) {
+        final (trips, fuel, settings) = data;
         if (trips.isEmpty) return const _Empty('Поездок пока нет. Поездка = от включения до выключения зажигания.');
         return ListView.separated(
           itemCount: trips.length,
@@ -342,6 +367,8 @@ class _TripsTab extends StatelessWidget {
             final hours = t.end.difference(t.start).inSeconds / 3600;
             final avg = hours > 0 ? t.km / hours : 0.0;
             final per100 = t.km > 1 ? t.liters * 100 / t.km : null;
+            final price = priceAt(t.start, fuel, settings.fuelPrice);
+            final cost = price > 0 && t.liters > 0 ? t.liters * price : null;
             return Panel(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
               child: Row(
@@ -364,6 +391,7 @@ class _TripsTab extends StatelessWidget {
                   _Stat(value: avg.toStringAsFixed(0), unit: 'км/ч ср.'),
                   _Stat(value: t.maxSpeed.toStringAsFixed(0), unit: 'км/ч макс'),
                   _Stat(value: per100 == null ? '—' : per100.toStringAsFixed(1), unit: 'л/100км'),
+                  _Stat(value: cost == null ? '—' : formatKm(cost), unit: 'сум'),
                 ],
               ),
             );

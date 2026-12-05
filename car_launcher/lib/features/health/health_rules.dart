@@ -153,6 +153,24 @@ HealthReport evaluateHealth(ObdState obd) {
     ));
   }
 
+  // --- Readiness monitors (PID 01): after a code clear or battery disconnect they are "not ready"
+  // until the ECU finishes its self-tests during normal driving. Informational, no penalty.
+  final readiness = v['readiness']?.toInt();
+  if (readiness != null) {
+    final r = decodeReadiness(readiness);
+    final notReady = r.where((m) => !m.ready).map((m) => m.name).toList();
+    items.add(HealthItem(
+      title: 'Готовность систем',
+      value: '${r.length - notReady.length} / ${r.length}',
+      status: notReady.isEmpty ? HealthStatus.ok : HealthStatus.warn,
+      norm: 'все самотесты пройдены',
+      hint: notReady.isEmpty
+          ? null
+          : 'Не готовы: ${notReady.join(', ')}. Норма после сброса ошибок или отключения АКБ — '
+              'поездите 2–3 дня (город + трасса). Если не проходят неделями — проверьте эти системы',
+    ));
+  }
+
   // --- Coolant / thermostat
   final coolant = v['coolant'];
   if (coolant != null) {
@@ -415,6 +433,33 @@ HealthReport evaluateHealth(ObdState obd) {
     idleReady: idle.isNotEmpty,
     connected: true,
   );
+}
+
+/// SAE J1979 PID 01, spark ignition. [packed] = B<<16 | C<<8 | D:
+///  B bits 0-2: misfire / fuel system / components supported, bits 4-6: same, incomplete;
+///  C bits 0-7: catalyst, heated catalyst, EVAP, secondary air, A/C, O2 sensor, O2 heater, EGR supported;
+///  D bits 0-7: same, incomplete (1 = not ready).
+List<({String name, bool ready})> decodeReadiness(int packed) {
+  final b = (packed >> 16) & 0xFF;
+  final c = (packed >> 8) & 0xFF;
+  final d = packed & 0xFF;
+  const continuous = ['пропуски зажигания', 'топливная система', 'компоненты'];
+  const periodic = [
+    'катализатор',
+    'подогрев катализатора',
+    'система EVAP',
+    'вторичный воздух',
+    'кондиционер',
+    'лямбда-зонд',
+    'подогрев лямбда-зонда',
+    'EGR',
+  ];
+  return [
+    for (var i = 0; i < 3; i++)
+      if (b & (1 << i) != 0) (name: continuous[i], ready: b & (1 << (i + 4)) == 0),
+    for (var i = 0; i < 8; i++)
+      if (c & (1 << i) != 0) (name: periodic[i], ready: d & (1 << i) == 0),
+  ];
 }
 
 /// Battery voltage under a 270 A load for 15 s must stay above this (repair manual, by battery temperature).

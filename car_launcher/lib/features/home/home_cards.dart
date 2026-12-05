@@ -272,11 +272,23 @@ class TodayCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final log = ref.watch(liveLogProvider);
     final trip = log.tripKm;
+    final price = ref.watch(carSettingsProvider).when(
+          data: (s) => s.fuelPrice,
+          loading: () => 0.0,
+          error: (_, __) => 0.0,
+        );
+    // Current trip cost = computed liters · last refuel price
+    final liters = log.tripLiters;
+    final cost = price > 0 && liters != null && liters > 0 ? liters * price : null;
     return InfoCard(
       label: 'СЕГОДНЯ',
       icon: Icons.route_rounded,
       onTap: onTap,
-      caption: trip == null ? null : 'поездка ${trip.toStringAsFixed(1)} км',
+      caption: trip == null
+          ? null
+          : cost == null
+              ? 'поездка ${trip.toStringAsFixed(1)} км'
+              : 'поездка ${formatKm(cost)} сум',
       child: ValueUnit(value: log.todayKm == null ? '—' : log.todayKm!.toStringAsFixed(1), unit: 'км'),
     );
   }

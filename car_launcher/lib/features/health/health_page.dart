@@ -406,6 +406,7 @@ class _DtcPanel extends StatelessWidget {
         children: [
           for (final c in stored) _DtcTile(code: c, pending: false),
           for (final c in pending) _DtcTile(code: c, pending: true),
+          if (dtc.freeze.isNotEmpty) _FreezeFrame(dtc: dtc),
         ],
       );
     }
@@ -451,6 +452,78 @@ class _DtcPanel extends StatelessWidget {
                   foregroundColor: AppColors.error,
                   minimumSize: const Size.fromHeight(52),
                 ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Conditions stored by the ECU at the moment the code was set (mode 02, frame 0).
+class _FreezeFrame extends StatelessWidget {
+  const _FreezeFrame({required this.dtc});
+
+  final DtcState dtc;
+
+  static String _fuelSys(double v) => switch (v.toInt()) {
+        1 => 'прогрев',
+        2 => 'замкнутый',
+        4 => 'разгон/торм.',
+        8 => 'отказ',
+        16 => 'сбой датчика',
+        _ => '${v.toInt()}',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final f = dtc.freeze;
+    String? n(String key, String unit, [int digits = 0]) =>
+        f[key] == null ? null : '${f[key]!.toStringAsFixed(digits)}$unit';
+    String? signed(String key) => f[key] == null ? null : '${f[key]! > 0 ? '+' : ''}${f[key]!.toStringAsFixed(1)} %';
+    final rows = <(String, String?)>[
+      ('Обороты', n('rpm', ' об/мин')),
+      ('Скорость', n('speed', ' км/ч')),
+      ('ОЖ', n('coolant', ' °C')),
+      ('Нагрузка', n('load', ' %')),
+      ('MAP', n('map', ' кПа')),
+      ('Дроссель', n('throttle', ' %')),
+      ('Воздух', n('iat', ' °C')),
+      ('Угол зажигания', n('timing', '°', 1)),
+      ('STFT', signed('stft')),
+      ('LTFT', signed('ltft')),
+      ('Контур', f['fuelSys'] == null ? null : _fuelSys(f['fuelSys']!)),
+    ].where((r) => r.$2 != null).toList();
+
+    return Container(
+      margin: const EdgeInsets.only(top: 10, right: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: AppColors.glass,
+        border: Border.all(color: AppColors.glassBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            dtc.freezeDtc == null ? 'СТОП-КАДР' : 'СТОП-КАДР · ${dtc.freezeDtc}',
+            style: AppText.label.copyWith(fontSize: 13),
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'Условия в момент появления ошибки',
+            style: TextStyle(fontSize: 13, color: AppColors.textTertiary),
+          ),
+          const SizedBox(height: 8),
+          for (final (label, value) in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  Expanded(child: Text(label, style: const TextStyle(fontSize: 15, color: AppColors.textSecondary))),
+                  Text(value!, style: const TextStyle(fontSize: 15, color: AppColors.textPrimary, fontFeatures: AppText.tabular)),
+                ],
               ),
             ),
         ],
