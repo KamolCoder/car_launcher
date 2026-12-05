@@ -120,12 +120,36 @@ class SpeedCard extends ConsumerWidget {
     final rpm = values['rpm'];
     final gear = currentGear(values);
     final kmh = speed.kmh;
+    final radar = ref.watch(radarProvider).when(
+          data: (r) => r.next,
+          loading: () => null,
+          error: (_, __) => null,
+        );
+    final radarColor = radar == null ? null : RadarChip.colorFor(radar);
 
     return Panel(
       padding: const EdgeInsets.all(16),
-      child: ArcGauge(
+      glow: radar != null && radar.alert && radar.over ? AppColors.error : null,
+      child: Stack(
+        children: [
+          Positioned.fill(child: _speedGauge(kmh, speed.fromGps, rpm, gear, values, radar?.alert == true ? radarColor : null)),
+          // Next camera ahead sits in the opening at the bottom of the arc
+          if (radar != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Center(child: RadarChip(radar: radar)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _speedGauge(double? kmh, bool fromGps, double? rpm, int? gear, Map<String, double> values, Color? arcColor) {
+    return ArcGauge(
         fraction: (kmh ?? 0) / _max,
-        color: AppColors.accent,
+        color: arcColor ?? AppColors.accent,
         child: Padding(
           padding: const EdgeInsets.all(36),
           child: FittedBox(
@@ -135,7 +159,7 @@ class SpeedCard extends ConsumerWidget {
               children: [
                 AnimatedNumber(value: kmh, style: AppText.display.copyWith(fontSize: 110, letterSpacing: -4)),
                 const SizedBox(height: 6),
-                Text(speed.fromGps ? 'КМ/Ч · GPS' : 'КМ/Ч', style: AppText.label),
+                Text(fromGps ? 'КМ/Ч · GPS' : 'КМ/Ч', style: AppText.label),
                 if (rpm != null) ...[
                   const SizedBox(height: 14),
                   Row(
@@ -163,6 +187,58 @@ class SpeedCard extends ConsumerWidget {
             ),
           ),
         ),
+      );
+  }
+}
+
+/// «Радар · 650 м · 70» with an arrow towards it; grows and glows inside the warning distance.
+class RadarChip extends StatelessWidget {
+  const RadarChip({super.key, required this.radar});
+
+  final RadarNext radar;
+
+  static Color colorFor(RadarNext r) => r.alert && r.over
+      ? AppColors.error
+      : r.alert && r.measuresSpeed
+          ? AppColors.warning
+          : AppColors.textSecondary;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = colorFor(radar);
+    final big = radar.alert;
+    final meters = radar.distance >= 1000
+        ? '${(radar.distance / 1000).toStringAsFixed(1)} км'
+        : '${(radar.distance / 10).round() * 10} м';
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 300),
+      padding: EdgeInsets.symmetric(horizontal: big ? 16 : 12, vertical: big ? 8 : 5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: big ? color.withValues(alpha: 0.16) : AppColors.glass,
+        border: Border.all(color: big ? color.withValues(alpha: 0.7) : AppColors.glassBorder),
+        boxShadow: [if (big) BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 16)],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(radar.measuresSpeed ? Icons.speed_rounded : Icons.photo_camera_rounded, size: big ? 22 : 18, color: color),
+          const SizedBox(width: 8),
+          Text(
+            '${radar.kind} · $meters · ${radar.limit}',
+            style: TextStyle(
+              fontSize: big ? 18 : 15,
+              fontWeight: big ? FontWeight.w600 : FontWeight.w400,
+              color: big ? color : AppColors.textSecondary,
+              fontFeatures: AppText.tabular,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Transform.rotate(
+            angle: radar.rel * 3.141592653589793 / 180,
+            child: Icon(Icons.navigation_rounded, size: big ? 18 : 15, color: color),
+          ),
+        ],
       ),
     );
   }

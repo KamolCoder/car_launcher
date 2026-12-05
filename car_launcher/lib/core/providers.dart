@@ -9,6 +9,11 @@ final carStatusProvider = StreamProvider<CarStatus>((ref) => NativeBridge.carSta
 
 final obdStateProvider = StreamProvider<ObdState>((ref) => NativeBridge.obdStates());
 
+/// Nearest camera ahead, refreshed once a second (GPS fixes come at 1 Hz).
+final radarProvider = StreamProvider<RadarState>(
+  (ref) => Stream.periodic(const Duration(seconds: 1)).asyncMap((_) => NativeBridge.radarState()),
+);
+
 final isDashboardProvider = FutureProvider<bool>((ref) => NativeBridge.isDashboard());
 
 /// GPS speed in km/h (m/s · 3.6), filtered against indoor drift and bad fixes:

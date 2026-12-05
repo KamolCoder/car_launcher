@@ -2,6 +2,59 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
+/// Nearest camera ahead (RadarService.kt).
+class RadarNext {
+  RadarNext(Map<Object?, Object?> m)
+      : type = (m['type'] as num?)?.toInt() ?? 0,
+        distance = (m['distance'] as num?)?.toDouble() ?? 0,
+        limit = (m['limit'] as num?)?.toInt() ?? 0,
+        limitKnown = m['limitKnown'] == true,
+        label = m['label'] as String? ?? '',
+        rel = (m['rel'] as num?)?.toDouble() ?? 0,
+        over = m['over'] == true,
+        alert = m['alert'] == true;
+
+  /// 0 = radar, 1 = radar + camera, 2 = camera (red light / lanes).
+  final int type;
+  final double distance;
+  final int limit;
+  final bool limitKnown;
+  final String label;
+
+  /// Direction to the camera relative to the heading, degrees (-180..180, negative = left).
+  final double rel;
+
+  /// Speed above limit + tolerance.
+  final bool over;
+
+  /// Within the warning distance (400 m in town, 700 m on highways).
+  final bool alert;
+
+  bool get measuresSpeed => type != 2;
+  String get kind => switch (type) { 0 => 'Радар', 1 => 'Радар + камера', _ => 'Камера' };
+}
+
+class RadarState {
+  RadarState(Map<Object?, Object?> m)
+      : enabled = m['enabled'] != false,
+        active = m['active'] == true,
+        cameras = (m['cameras'] as num?)?.toInt() ?? 1,
+        count = (m['count'] as num?)?.toInt() ?? 0,
+        next = m['next'] is Map ? RadarNext(m['next'] as Map<Object?, Object?>) : null;
+
+  static final none = RadarState(const {});
+
+  final bool enabled;
+
+  /// GPS is running (ignition ON, permission granted).
+  final bool active;
+
+  /// Plain cameras: 0 = off, 1 = icon only, 2 = with sound.
+  final int cameras;
+  final int count;
+  final RadarNext? next;
+}
+
 /// Snapshot of the active media session (Yandex Music or any other player).
 class MediaState {
   const MediaState({
@@ -740,6 +793,23 @@ class NativeBridge {
   static Future<void> exitSplit() => _system.invokeMethod('exitSplit');
 
   static Future<bool> openDialer() => _bool('openDialer');
+
+  /// Launchable apps on the tablet: [{package, label}], sorted by name.
+  static Future<List<({String package, String label})>> installedApps() async {
+    final list = await _system.invokeListMethod<Object?>('installedApps') ?? const [];
+    return [
+      for (final e in list)
+        if (e is Map) (package: e['package'] as String, label: e['label'] as String),
+    ];
+  }
+
+  /// App icon as PNG bytes, null if the app is not installed.
+  static Future<Uint8List?> appIcon(String packageName, {int size = 96}) =>
+      _system.invokeMethod<Uint8List>('appIcon', {'package': packageName, 'size': size});
+
+  /// Dock layout as a JSON array of item ids; null = default layout.
+  static Future<String?> dockItems() => _system.invokeMethod<String>('dockItems');
+  static Future<void> setDockItems(String? json) => _system.invokeMethod('setDockItems', {'json': json});
   static Future<bool> launchApp(String packageName) async =>
       await _system.invokeMethod<bool>('launchApp', {'package': packageName}) ?? false;
 
@@ -747,6 +817,27 @@ class NativeBridge {
   static Future<void> startVoice() => _system.invokeMethod('startVoice');
   static Future<bool> voiceFloating() => _bool('voiceFloating');
   static Future<void> setVoiceFloating(bool on) => _system.invokeMethod('setVoiceFloating', {'on': on});
+
+  /// Wake word «Привет, машина»: {enabled, model: none|downloading|ready|error, progress, error, listening, mic, label}.
+  static Future<Map<String, dynamic>> wakeState() async {
+    final m = await _system.invokeMapMethod<String, dynamic>('wakeState');
+    return m ?? const {};
+  }
+
+  static Future<void> setWakeEnabled(bool on) => _system.invokeMethod('setWakeEnabled', {'on': on});
+  static Future<void> downloadWakeModel() => _system.invokeMethod('downloadWakeModel');
+
+  /// Radar warnings state; polled once a second by [radarProvider].
+  static Future<RadarState> radarState() async =>
+      RadarState(await _system.invokeMapMethod<Object?, Object?>('radarState') ?? const {});
+
+  /// key: 'enabled' (bool) or 'cameras' (0 off / 1 icon / 2 sound).
+  static Future<void> setRadarSetting(String key, Object value) =>
+      _system.invokeMethod('setRadarSetting', {'key': key, 'value': value});
+
+  /// Sets the wake phrase; returns {ok, phrase, label, missing: [words unknown to the model], checked}.
+  static Future<Map<String, dynamic>> setWakePhrase(String phrase) async =>
+      await _system.invokeMapMethod<String, dynamic>('setWakePhrase', {'phrase': phrase}) ?? const {};
 
   /// Launcher page requested by a voice command (0 = home … 4 = journal).
   static Stream<int> voicePages() => _voice.receiveBroadcastStream().map((e) => (e as num).toInt());

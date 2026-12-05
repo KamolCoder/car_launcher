@@ -91,6 +91,14 @@ object ObdManager {
     private var supportedPids: List<Int> = emptyList()
     private val values = HashMap<String, Double>()
 
+    /** When the last speed PID answer arrived (for [liveSpeed]). */
+    @Volatile
+    private var speedAt = 0L
+
+    /** OBD speed in km/h if it was read in the last 3 s, else null (GPS is used then). */
+    fun liveSpeed(): Double? =
+        if (System.currentTimeMillis() - speedAt < 3000) synchronized(this) { values["speed"] } else null
+
     /** User pressed "connect": stay connected even with ignition OFF, until ignition goes OFF or disconnect. */
     private var manual = false
 
@@ -410,6 +418,7 @@ object ObdManager {
                                 if (ok != null) {
                                     update["speed"] = ok
                                     speedTs = now
+                                    speedAt = now
                                 }
                             } else {
                                 update[pid.key] = it

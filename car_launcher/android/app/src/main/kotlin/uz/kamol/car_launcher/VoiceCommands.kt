@@ -19,7 +19,8 @@ object VoiceCommands {
         const val JOURNAL = 3
     }
 
-    class Result(val reply: String?, val understood: Boolean = true)
+    /** [launch]: package the voice prompt should open after it has closed itself (see SystemActions.launchFromVoice). */
+    class Result(val reply: String?, val understood: Boolean = true, val launch: String? = null)
 
     private fun has(t: String, vararg stems: String) = stems.any { t.contains(it) }
 
@@ -49,7 +50,7 @@ object VoiceCommands {
 
         // ---- apps
         when {
-            has(t, "ютуб", "youtube", "you tube", "ютюб") -> return launch(a, AppPackages.YOUTUBE, "YouTube")
+            isYoutube(t) -> return launch(a, AppPackages.YOUTUBE, "YouTube")
             has(t, "навигатор", "маршрут", "навигац", "карт") -> {
                 val ok = SystemActions.openSplit(a, AppPackages.YANDEX_NAVIGATOR)
                 return Result(if (ok) null else "Яндекс Навигатор не установлен")
@@ -94,8 +95,16 @@ object VoiceCommands {
         return Result(null, understood = false)
     }
 
+    /** The app itself is started by VoiceActivity after it finishes, so the prompt can't pull the launcher back on top. */
     private fun launch(a: Activity, pkg: String, name: String): Result =
-        Result(if (SystemActions.launchApp(a, pkg)) null else "$name не установлено")
+        if (a.packageManager.getLaunchIntentForPackage(pkg) != null) Result(null, launch = pkg)
+        else Result("$name не установлено")
+
+    /** "ютуб", "ютьюб", "ю туб", "you tube", "YouTube": compare without spaces, hyphens and soft signs. */
+    private fun isYoutube(t: String): Boolean {
+        val c = t.replace(" ", "").replace("-", "").replace("ь", "").replace("ъ", "")
+        return listOf("ютуб", "ютюб", "ютьуб", "youtube", "utube", "ютубе").any { c.contains(it) }
+    }
 
     // ---------------------------------------------------------------- replies
 

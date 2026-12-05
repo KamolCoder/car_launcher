@@ -4,8 +4,9 @@ import 'package:flutter/services.dart';
 import '../../core/config.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/theme.dart';
+import 'dock_config.dart';
 
-/// Vertical icon dock on the left. Top items switch launcher pages, the rest open apps.
+/// Vertical icon dock on the left: «Главная», the user's items (Settings → Кнопки слева), «Настройки».
 class SideDock extends StatelessWidget {
   const SideDock({
     super.key,
@@ -41,80 +42,113 @@ class SideDock extends StatelessWidget {
     );
   }
 
+  void _tap(BuildContext context, String id) {
+    final app = AppDockItem.parse(id);
+    if (app != null) {
+      _launch(context, app.package, app.label);
+      return;
+    }
+    final builtin = builtinDockItem(id);
+    if (builtin?.page != null) {
+      onPage(builtin!.page!);
+      return;
+    }
+    switch (id) {
+      case 'navigator':
+        _openNavigator(context);
+      case 'music':
+        _launch(context, AppConfig.yandexMusic, 'Яндекс Музыка');
+      case 'youtube':
+        _launch(context, AppConfig.youtube, 'YouTube');
+      case 'voice':
+        NativeBridge.startVoice();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final apps = <_DockItem>[
-      _DockItem(Icons.navigation_rounded, 'Навигатор', () => _openNavigator(context)),
-      if (dashboard)
-        const _DockItem(Icons.fullscreen_rounded, 'Полный экран', NativeBridge.exitSplit)
-      else ...[
-        _DockItem(
-          Icons.music_note_rounded,
-          'Музыка',
-          () => _launch(context, AppConfig.yandexMusic, 'Яндекс Музыка'),
-        ),
-      ],
-      _DockItem(Icons.smart_display_rounded, 'YouTube', () => _launch(context, AppConfig.youtube, 'YouTube')),
-    ];
+    return ListenableBuilder(
+      listenable: DockConfig.instance,
+      builder: (context, _) {
+        final ids = DockConfig.instance.items;
+        final items = <_DockItem>[
+          for (final id in ids)
+            // Split screen: Music would cover the dashboard, so it turns into «Полный экран».
+            if (dashboard && id == 'music')
+              const _DockItem(label: 'Полный экран', icon: Icons.fullscreen_rounded, onTap: NativeBridge.exitSplit)
+            else
+              _DockItem(
+                label: dockItemLabel(id),
+                icon: builtinDockItem(id)?.icon,
+                package: AppDockItem.parse(id)?.package,
+                page: builtinDockItem(id)?.page,
+                onTap: () => _tap(context, id),
+              ),
+          if (dashboard && !ids.contains('music'))
+            const _DockItem(label: 'Полный экран', icon: Icons.fullscreen_rounded, onTap: NativeBridge.exitSplit),
+        ];
 
-    return Container(
-      width: width,
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(32),
-        border: Border.all(color: AppColors.glassBorder),
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [AppColors.glassHighlight, AppColors.glass],
-        ),
-      ),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          // Shrink buttons on short screens (split screen in portrait etc.)
-          final itemCount = 4 + apps.length + 2;
-          final size = ((box.maxHeight - 40) / itemCount).clamp(52.0, 72.0);
-          return Column(
-            children: [
-              _DockButton(
-                item: _DockItem(Icons.home_rounded, 'Главная', () => onPage(0)),
-                active: page == 0,
-                size: size,
-              ),
-              _DockButton(
-                item: _DockItem(Icons.speed_rounded, 'Авто', () => onPage(1)),
-                active: page == 1,
-                size: size,
-              ),
-              _DockButton(
-                item: _DockItem(Icons.monitor_heart_rounded, 'Состояние', () => onPage(2)),
-                active: page == 2,
-                size: size,
-              ),
-              _DockButton(
-                item: _DockItem(Icons.insights_rounded, 'Журнал', () => onPage(3)),
-                active: page == 3,
-                size: size,
-              ),
-              const _DockDivider(),
-              for (final item in apps) _DockButton(item: item, size: size),
-              const Spacer(),
-              _DockButton(item: const _DockItem(Icons.mic_rounded, 'Голос', NativeBridge.startVoice), size: size),
-              _DockButton(item: _DockItem(Icons.settings_rounded, 'Настройки', onSettings), size: size),
-            ],
-          );
-        },
-      ),
+        return Container(
+          width: width,
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(32),
+            border: Border.all(color: AppColors.glassBorder),
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [AppColors.glassHighlight, AppColors.glass],
+            ),
+          ),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              // Home + items + settings; buttons shrink on short screens, the middle scrolls if still too many.
+              final count = items.length + 2;
+              final size = ((box.maxHeight - 40) / count).clamp(52.0, 72.0);
+              return Column(
+                children: [
+                  _DockButton(
+                    item: _DockItem(label: 'Главная', icon: Icons.home_rounded, onTap: () => onPage(0)),
+                    active: page == 0,
+                    size: size,
+                  ),
+                  const _DockDivider(),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          for (final item in items)
+                            _DockButton(item: item, size: size, active: item.page != null && item.page == page),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _DockButton(
+                    item: _DockItem(label: 'Настройки', icon: Icons.settings_rounded, onTap: onSettings),
+                    size: size,
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }
 
 class _DockItem {
-  const _DockItem(this.icon, this.label, this.onTap);
+  const _DockItem({required this.label, required this.onTap, this.icon, this.package, this.page});
 
-  final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final IconData? icon;
+
+  /// Installed app: its own icon is shown instead of [icon].
+  final String? package;
+
+  /// Launcher page this button opens (highlighted while it is shown).
+  final int? page;
 }
 
 class _DockDivider extends StatelessWidget {
@@ -163,10 +197,14 @@ class _DockButton extends StatelessWidget {
                   if (active) BoxShadow(color: AppColors.accent.withValues(alpha: 0.25), blurRadius: 20),
                 ],
               ),
-              child: Icon(
-                item.icon,
-                size: size * 0.48,
-                color: active ? AppColors.accent : AppColors.textSecondary,
+              child: Center(
+                child: item.package != null
+                    ? AppIcon(item.package!, size: size * 0.6)
+                    : Icon(
+                        item.icon ?? Icons.apps_rounded,
+                        size: size * 0.48,
+                        color: active ? AppColors.accent : AppColors.textSecondary,
+                      ),
               ),
             ),
           ),
