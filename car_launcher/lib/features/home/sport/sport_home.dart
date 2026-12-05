@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/platform/native_bridge.dart';
 import '../../../core/providers.dart';
 import '../../../core/theme.dart';
+import '../../music/music_panel.dart';
 import '../../music/round_button.dart';
 import '../../obd/gear.dart';
 import '../../weather/weather.dart';
@@ -36,9 +37,9 @@ class SportHome extends ConsumerWidget {
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(flex: 3, child: gauge),
+                    Expanded(flex: 5, child: gauge),
                     SizedBox(height: gap),
-                    const Expanded(flex: 2, child: InfoScreen()),
+                    const Expanded(flex: 4, child: InfoScreen()),
                   ],
                 )
               : Row(
@@ -185,8 +186,12 @@ class InfoScreen extends ConsumerWidget {
     final coolant = obd.connected ? obd.values['coolant'] : null;
     final warnings = (obd.dtc.stored?.length ?? 0) + (obd.dtc.pending?.length ?? 0);
 
+    // Low panel (split screen): coolant row hidden (it is in the status bar), smaller tabs and gaps
+    return LayoutBuilder(builder: (context, box) {
+    final dense = box.maxHeight < 330;
+    final gapV = dense ? 8.0 : 12.0;
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      padding: dense ? const EdgeInsets.fromLTRB(16, 10, 16, 10) : const EdgeInsets.fromLTRB(20, 16, 20, 16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(28),
         border: Border.all(color: const Color(0x33FFFFFF)),
@@ -199,6 +204,7 @@ class InfoScreen extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (!dense) ...[
           Row(
             children: [
               Expanded(child: _CoolantGauge(coolant)),
@@ -214,6 +220,7 @@ class InfoScreen extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 12),
+          ],
           ValueListenableBuilder<int>(
             valueListenable: _infoTab,
             builder: (context, tab, _) => Row(
@@ -225,7 +232,7 @@ class InfoScreen extends ConsumerWidget {
                       onTap: () => _selectTab(i),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
-                        height: 48,
+                        height: dense ? 40 : 48,
                         margin: const EdgeInsets.symmetric(horizontal: 3),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(10),
@@ -243,7 +250,7 @@ class InfoScreen extends ConsumerWidget {
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: gapV),
           // Vertical swipe: up = next tab, down = previous (horizontal swipe turns launcher pages)
           Expanded(
             child: GestureDetector(
@@ -283,11 +290,12 @@ class InfoScreen extends ConsumerWidget {
             ),
             ),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: gapV),
           _FuelGauge(obd: obd),
         ],
       ),
     );
+    });
   }
 }
 
@@ -406,7 +414,10 @@ class _MusicTab extends ConsumerWidget {
       }
     }
 
-    Widget controls(double big) => Row(
+    // Sizes fit both the height given and the width: prev + play + next = big · (1 + 2 · 0.78) + gaps
+    Widget controls(double maxBig) => LayoutBuilder(builder: (context, box) {
+          final big = maxBig.clamp(40.0, box.maxWidth / 2.9);
+          return Row(
           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
             RoundButton(icon: Icons.skip_previous_rounded, size: big * 0.78, onTap: NativeBridge.previous),
@@ -419,6 +430,7 @@ class _MusicTab extends ConsumerWidget {
             RoundButton(icon: Icons.skip_next_rounded, size: big * 0.78, onTap: NativeBridge.next),
           ],
         );
+        });
     final title = media?.title ?? (has ? '—' : 'Нажмите ▶ — Яндекс Музыка');
     final artist = media?.artist ?? '';
 
@@ -430,11 +442,17 @@ class _MusicTab extends ConsumerWidget {
           children: [
             Expanded(
               flex: 2,
-              child: Text(
-                [title, artist].where((e) => e.isNotEmpty).join(' · '),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, color: Colors.white),
+              // Swipe left / right: next / previous track
+              child: SwipeTrack(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    [title, artist].where((e) => e.isNotEmpty).join(' · '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 15, color: Colors.white),
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -447,8 +465,11 @@ class _MusicTab extends ConsumerWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
+          // Swipe left / right: next / previous track
+          SizedBox(
             height: 80,
+            child: SwipeTrack(
+              child: Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
@@ -491,6 +512,8 @@ class _MusicTab extends ConsumerWidget {
                 ),
               ],
             ),
+          ),
+          ),
           ),
           const SizedBox(height: 12),
           Expanded(child: Center(child: controls(big))),
