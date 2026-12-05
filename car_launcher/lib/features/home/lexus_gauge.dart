@@ -217,6 +217,7 @@ class _LexusPainter extends CustomPainter {
           text: TextSpan(
             text: '${v ~/ 1000}',
             style: TextStyle(
+              fontFamily: 'Roboto',
               fontSize: r * 0.085,
               fontWeight: FontWeight.w500,
               color: v >= redline - 200 ? LexusGauge.red : (lit ? accent : const Color(0xFFAEB4BE)),

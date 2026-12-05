@@ -184,6 +184,7 @@ class _SportPainter extends CustomPainter {
           text: TextSpan(
             text: '${v ~/ 1000}',
             style: TextStyle(
+              fontFamily: 'Roboto',
               fontSize: r * 0.13,
               fontWeight: FontWeight.w600,
               color: lit && !inRed ? accent : Colors.white,
@@ -197,7 +198,7 @@ class _SportPainter extends CustomPainter {
 
     // "x1000 об/мин" in the gap between 7500 and 0 (lower right)
     final unit = TextPainter(
-      text: TextSpan(text: 'x1000 об/мин', style: TextStyle(fontSize: r * 0.045, color: const Color(0xFF9AA1AC))),
+      text: TextSpan(text: 'x1000 об/мин', style: TextStyle(fontFamily: 'Roboto', fontSize: r * 0.045, color: const Color(0xFF9AA1AC))),
       textDirection: TextDirection.ltr,
     )..layout();
     const ua = math.pi * 0.33;

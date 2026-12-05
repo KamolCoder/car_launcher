@@ -175,7 +175,7 @@ class _SpeedChart extends CustomPainter {
     final h = size.height - bottom;
     final top = math.max(40, ((speeds.reduce(math.max) + 10) / 20).ceil() * 20).toDouble();
     TextPainter label(String s) => TextPainter(
-          text: TextSpan(text: s, style: const TextStyle(fontSize: 12, color: AppColors.textTertiary)),
+          text: TextSpan(text: s, style: const TextStyle(fontFamily: 'Roboto', fontSize: 12, color: AppColors.textTertiary)),
           textDirection: TextDirection.ltr,
         )..layout();
 
