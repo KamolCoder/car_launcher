@@ -332,6 +332,13 @@ abstract class BaseCarActivity : FlutterActivity() {
                     val pkg = call.argument<String>("package")
                     result.success(pkg != null && SystemActions.openSplit(ctx, pkg))
                 }
+                "openRoute" -> {
+                    val lat = call.argument<Number>("lat")?.toDouble()
+                    val lon = call.argument<Number>("lon")?.toDouble()
+                    result.success(
+                        lat != null && lon != null && SystemActions.openRoute(ctx, lat, lon, call.argument<String>("name")),
+                    )
+                }
                 "exitSplit" -> {
                     SystemActions.exitSplit(ctx)
                     result.success(null)

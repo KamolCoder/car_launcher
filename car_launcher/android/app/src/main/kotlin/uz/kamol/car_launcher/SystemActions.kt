@@ -80,8 +80,42 @@ object SystemActions {
     /** Opens the app next to [activity]; existing task (e.g. active route) is reused. */
     fun launchAdjacent(activity: Activity, packageName: String): Boolean {
         val intent = activity.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        return launchAdjacent(activity, intent)
+    }
+
+    fun launchAdjacent(activity: Activity, intent: Intent): Boolean {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
         return safeStart(activity, intent)
+    }
+
+    /**
+     * Route to a point in Yandex Navigator (yandexnavi://build_route_on_map), or any map app via geo: when
+     * Navigator is missing. Null when nothing can handle it.
+     */
+    fun routeIntent(context: Context, lat: Double, lon: Double, name: String?): Intent? {
+        val pm = context.packageManager
+        val navi = Intent(Intent.ACTION_VIEW, Uri.parse("yandexnavi://build_route_on_map?lat_to=$lat&lon_to=$lon"))
+            .setPackage(AppPackages.YANDEX_NAVIGATOR)
+        if (navi.resolveActivity(pm) != null) return navi
+        val label = Uri.encode(name ?: "")
+        val geo = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lon?q=$lat,$lon($label)"))
+        return if (geo.resolveActivity(pm) != null) geo else null
+    }
+
+    /** Builds the route in split screen next to the dashboard, like the dock's Navigator button. */
+    fun openRoute(activity: Activity, lat: Double, lon: Double, name: String?): Boolean {
+        val intent = routeIntent(activity, lat, lon, name) ?: return false
+        return if (activity is DashboardActivity) {
+            launchAdjacent(activity, intent)
+        } else {
+            try {
+                DashboardActivity.start(activity, intent)
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "Cannot start dashboard", e)
+                false
+            }
+        }
     }
 
     /** Back to the full-screen home launcher; the other app stays in recents. */

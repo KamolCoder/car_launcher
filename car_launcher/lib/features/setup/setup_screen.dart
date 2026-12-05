@@ -129,6 +129,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                   for (final p in missing) _PermissionTile(p),
                   const _ObdTile(),
                   const _ThemeTile(),
+                  const _HomeStripTile(),
                   _SettingsTile(
                     icon: const Icon(Icons.directions_car_filled_rounded, color: AppColors.accent, size: 26),
                     title: 'Автомобиль',
@@ -237,6 +238,87 @@ class _ThemeTile extends ConsumerWidget {
           await LogApi.setSetting('homeTheme', v.first);
           ref.invalidate(carSettingsProvider);
         },
+      ),
+    );
+  }
+}
+
+/// Home quick strip: next prayer, nearest mosque, fuel station when the tank is low.
+class _HomeStripTile extends ConsumerWidget {
+  const _HomeStripTile();
+
+  static const _fuelSteps = [10, 15, 20, 25, 30];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(carSettingsProvider).when(data: (v) => v, loading: () => null, error: (_, __) => null);
+    Future<void> set(String key, Object value) async {
+      await LogApi.setSetting(key, value);
+      ref.invalidate(carSettingsProvider);
+    }
+
+    Widget row(IconData icon, String title, String subtitle, bool value, String key) => Row(
+          children: [
+            Icon(icon, size: 26, color: AppColors.accent),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(subtitle, style: const TextStyle(fontSize: 14, color: AppColors.textSecondary, height: 1.3)),
+                ],
+              ),
+            ),
+            Switch(value: value, onChanged: s == null ? null : (v) => set(key, v)),
+          ],
+        );
+
+    final pct = s?.fuelLowPct ?? 20;
+    return Panel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('ГЛАВНЫЙ ЭКРАН', style: AppText.label),
+          const SizedBox(height: 10),
+          row(Icons.access_time_filled_rounded, 'Время намаза', 'Ближайший намаз и сколько осталось. Нажатие — все времена на сегодня',
+              s?.prayerShow ?? true, 'prayerShow'),
+          const Divider(height: 20, color: AppColors.glassBorder),
+          row(Icons.mosque_rounded, 'Ближайшая мечеть', 'Расстояние по прямой, нажатие — маршрут в Яндекс Навигаторе',
+              s?.mosqueShow ?? true, 'mosqueShow'),
+          const Divider(height: 20, color: AppColors.glassBorder),
+          row(Icons.local_gas_station_rounded, 'Заправка при низком уровне топлива',
+              'Кнопка ближайшей АЗС (бензин, газовые пропускаются) появляется, когда в баке меньше порога',
+              s?.fuelShow ?? true, 'fuelShow'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Порог: $pct % ≈ ${(pct / 100 * 35).toStringAsFixed(0)} л из 35',
+                  style: const TextStyle(fontSize: 14, color: AppColors.textSecondary),
+                ),
+              ),
+              SegmentedButton<int>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                segments: [
+                  for (final v in _fuelSteps) ButtonSegment(value: v, label: Text('$v %', style: const TextStyle(fontSize: 14))),
+                ],
+                selected: {_fuelSteps.contains(pct) ? pct : 20},
+                onSelectionChanged: s == null || !s.fuelShow ? null : (v) => set('fuelLowPct', v.first),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Мечети и заправки — из OpenStreetMap в радиусе 5 км (нужен интернет, данные обновляются раз в 10 мин или '
+            'через каждый километр). Уровень топлива — с OBD, без него — оценка по журналу заправок.',
+            style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
+          ),
+        ],
       ),
     );
   }

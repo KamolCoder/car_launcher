@@ -106,6 +106,22 @@ class CarSettingsScreen extends ConsumerWidget {
                       'VE = 0.7·VE + 0.3·VE·отношение',
               trailing: Switch(value: s.veAuto, onChanged: (v) => _set(ref, 'veAuto', v)),
             ),
+            _Row(
+              title: 'Поездка не прерывается при стоянке до',
+              subtitle: 'Выключили зажигание у магазина или на заправке и вернулись раньше — это та же поездка '
+                  '(стоянка в ней отмечается). Стояли дольше — поездка закончилась в момент выключения',
+              trailing: SegmentedButton<int>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 15, label: Text('15 мин', style: TextStyle(fontSize: 15))),
+                  ButtonSegment(value: 30, label: Text('30 мин', style: TextStyle(fontSize: 15))),
+                  ButtonSegment(value: 60, label: Text('1 ч', style: TextStyle(fontSize: 15))),
+                  ButtonSegment(value: 120, label: Text('2 ч', style: TextStyle(fontSize: 15))),
+                ],
+                selected: {s.tripMergeMin},
+                onSelectionChanged: (v) => _set(ref, 'tripMergeMin', v.first),
+              ),
+            ),
           ],
         ),
       ),

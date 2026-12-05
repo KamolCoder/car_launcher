@@ -8,12 +8,13 @@ import android.database.sqlite.SQLiteOpenHelper
 /**
  * Logbook storage.
  *  daily: per-day totals (day = "yyyy-MM-dd", local time)
- *  trips: one row per ignition cycle (created once it reaches 0.1 km); v3 adds per-trip details
+ *  trips: one row per trip (created once it reaches 0.1 km); v3 adds per-trip details, v4 stops / parked time
+ *         (stops shorter than the merge window continue the same trip)
  *  fuel:  refuels; calc_total = cumulative computed fuel counter at that moment (for real-vs-computed)
  *  accel: 0-60 / 0-100 runs
  *  health: one row per day, warm-idle readings (trends)
  */
-class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 3) {
+class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE daily (day TEXT PRIMARY KEY, km REAL NOT NULL, liters REAL NOT NULL, seconds REAL NOT NULL)")
@@ -28,11 +29,18 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 3) {
         db.execSQL("CREATE TABLE accel (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind INTEGER NOT NULL, seconds REAL NOT NULL)")
         createHealth(db)
         addTripDetails(db)
+        addTripStops(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createHealth(db)
         if (oldVersion < 3) addTripDetails(db)
+        if (oldVersion < 4) addTripStops(db)
+    }
+
+    /** v4: stops (ignition off shorter than the merge window) and total parked seconds inside a trip. */
+    private fun addTripStops(db: SQLiteDatabase) {
+        for ((col, type) in TRIP_STOPS) db.execSQL("ALTER TABLE trips ADD COLUMN $col $type")
     }
 
     /** v3: per-trip details; NULL for trips recorded before. */
@@ -89,6 +97,8 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 3) {
             "harsh_accel" to "INTEGER", "harsh_brake" to "INTEGER", "high_rpm_s" to "REAL",
             "max_rpm" to "REAL", "max_coolant" to "REAL", "score" to "REAL", "speeds" to "TEXT",
         )
+
+        val TRIP_STOPS = listOf("stops" to "INTEGER", "parked_s" to "REAL")
     }
 
     // ------------------------------------------------------------ daily
@@ -141,7 +151,7 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 3) {
         queryTrips("ORDER BY start DESC LIMIT ?", arrayOf(limit.toString()))
 
     private fun queryTrips(tail: String, args: Array<String>): List<Map<String, Any?>> {
-        val extra = TRIP_DETAILS.map { it.first }
+        val extra = (TRIP_DETAILS + TRIP_STOPS).map { it.first }
         return readableDatabase.rawQuery(
             "SELECT id, start, end, km, liters, max_speed, seconds, ${extra.joinToString(", ")} FROM trips $tail",
             args,

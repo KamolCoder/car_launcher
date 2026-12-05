@@ -476,6 +476,9 @@ class TripEntry {
     this.maxCoolant,
     this.score,
     this.speeds = const [],
+    this.stops = 0,
+    this.parkedSeconds = 0,
+    this.state,
   });
 
   final DateTime start;
@@ -508,7 +511,17 @@ class TripEntry {
   /// Speed every 10 s, km/h.
   final List<int> speeds;
 
+  /// Short stops with the ignition off inside the trip and their total time.
+  final int stops;
+  final double parkedSeconds;
+
+  /// 'active' (driving now), 'paused' (ignition off, may still continue) or null (finished).
+  final String? state;
+
   bool get hasDetails => movingSeconds != null;
+
+  /// Start..end minus the stops.
+  double get drivingSeconds => (end.difference(start).inSeconds - parkedSeconds).clamp(0, double.infinity).toDouble();
 }
 
 class FuelEntry {
@@ -605,6 +618,17 @@ class CarSettings {
 
   /// Home page theme: 'classic' (music + round gauge) or 'sport' (info screen + tachometer with a needle).
   String get homeTheme => m['homeTheme'] as String? ?? 'classic';
+
+  /// Ignition off shorter than this (minutes) continues the same trip.
+  int get tripMergeMin => (m['tripMergeMin'] as num?)?.toInt() ?? 30;
+
+  // Home quick strip (Settings → Главный экран)
+  bool get prayerShow => m['prayerShow'] as bool? ?? true;
+  bool get mosqueShow => m['mosqueShow'] as bool? ?? true;
+  bool get fuelShow => m['fuelShow'] as bool? ?? true;
+
+  /// Fuel level (% of the tank) below which the nearest fuel station button appears.
+  int get fuelLowPct => (m['fuelLowPct'] as num?)?.toInt() ?? 20;
   int get activeLimit => limitMode == 'highway' ? limitHighway : limitCity;
 }
 
@@ -707,6 +731,9 @@ class LogApi {
               for (final v in (m['speeds'] as String? ?? '').split(','))
                 if (int.tryParse(v) != null) int.parse(v),
             ],
+            stops: _d(m['stops'])?.round() ?? 0,
+            parkedSeconds: _d(m['parked_s']) ?? 0,
+            state: m['state'] as String?,
           ),
       ];
 
@@ -842,6 +869,10 @@ class NativeBridge {
       await _system.invokeMethod<bool>('openSplit', {'package': packageName}) ?? false;
 
   static Future<void> exitSplit() => _system.invokeMethod('exitSplit');
+
+  /// Route to a point in Yandex Navigator (split screen), or any map app when Navigator is missing.
+  static Future<bool> openRoute(double lat, double lon, String? name) async =>
+      await _system.invokeMethod<bool>('openRoute', {'lat': lat, 'lon': lon, 'name': name}) ?? false;
 
   static Future<bool> openDialer() => _bool('openDialer');
 

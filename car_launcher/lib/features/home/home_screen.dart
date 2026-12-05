@@ -21,6 +21,7 @@ import '../weather/weather.dart';
 import 'eco_bar.dart';
 import 'home_cards.dart';
 import 'overspeed_overlay.dart';
+import 'quick_strip.dart';
 import 'sport/sport_home.dart';
 import 'status_bar.dart';
 
@@ -195,6 +196,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         children: [
           const StatusBar(),
           SizedBox(height: gap),
+          QuickStrip(gap: gap),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -224,6 +226,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         children: [
           const StatusBar(compact: true),
           SizedBox(height: gap),
+          QuickStrip(compact: true, gap: gap),
           const Expanded(flex: 3, child: MusicPanel(compact: true)),
           SizedBox(height: gap),
           const Expanded(flex: 2, child: SpeedCard()),
