@@ -100,9 +100,9 @@ class _LexusGaugeState extends State<LexusGauge> with SingleTickerProviderStateM
                   ),
                   if (widget.bottom != null)
                     Positioned(
-                      left: r * 0.35,
-                      right: r * 0.35,
-                      bottom: r * 0.04,
+                      left: r * 0.42,
+                      right: r * 0.42,
+                      bottom: r * 0.13,
                       child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: widget.bottom)),
                     ),
                 ],
