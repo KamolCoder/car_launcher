@@ -13,10 +13,10 @@ object VoiceCommands {
     /** Launcher pages, same order as the Flutter PageView. */
     object Page {
         const val HOME = 0
-        const val CAR = 1
-        const val GAUGES = 2
-        const val HEALTH = 3
-        const val JOURNAL = 4
+        const val CAR = 1 // car + instruments (one page)
+        const val GAUGES = 1
+        const val HEALTH = 2
+        const val JOURNAL = 3
     }
 
     class Result(val reply: String?, val understood: Boolean = true)

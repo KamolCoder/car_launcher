@@ -201,6 +201,12 @@ class HealthData {
     this.maxCoolant,
     this.chargingV,
     this.restingV,
+    this.crankV,
+    this.crankCoolant,
+    this.crankAt,
+    this.baseline = const {},
+    this.baselineAt,
+    this.baselineProgress,
   });
 
   static const empty = HealthData();
@@ -218,6 +224,19 @@ class HealthData {
   final double? chargingV;
   final double? restingV;
 
+  /// Lowest battery voltage during the last engine start (ELM, OBD pin) and the coolant temperature then.
+  final double? crankV;
+  final double? crankCoolant;
+  final DateTime? crankAt;
+
+  /// Personal warm-idle norm: key (as in [idle]) -> (mean, sd).
+  final Map<String, (double, double)> baseline;
+  final DateTime? baselineAt;
+
+  /// Warm-idle minutes collected for a new baseline (null = not collecting), out of [baselineSamples].
+  final int? baselineProgress;
+  static const baselineSamples = 10;
+
   factory HealthData.fromMap(Map<Object?, Object?> m) => HealthData(
         idle: {
           for (final e in ((m['idle'] as Map?) ?? const {}).entries) e.key as String: (e.value as num).toDouble(),
@@ -232,6 +251,49 @@ class HealthData {
         maxCoolant: _d(m['maxCoolant']),
         chargingV: _d(m['chargingV']),
         restingV: _d(m['restingV']),
+        crankV: _d((m['crank'] as Map?)?['v']),
+        crankCoolant: _d((m['crank'] as Map?)?['t']),
+        crankAt: (m['crank'] as Map?)?['ts'] == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(((m['crank'] as Map)['ts'] as num).toInt()),
+        baseline: {
+          for (final e in ((m['baseline'] as Map?) ?? const {}).entries)
+            e.key as String: (((e.value as List)[0] as num).toDouble(), ((e.value as List)[1] as num).toDouble()),
+        },
+        baselineAt: m['baselineTs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['baselineTs'] as num).toInt()),
+        baselineProgress: (m['baselineProgress'] as num?)?.toInt(),
+      );
+}
+
+/// Oil top-ups since the last oil change (TripRecorder.oilTopUps).
+class OilTopUps {
+  const OilTopUps({required this.list, required this.liters, this.km, this.per1000, required this.norm});
+
+  final List<({DateTime ts, double odo, double liters})> list;
+  final double liters;
+
+  /// km since the oil change (null = change not marked).
+  final double? km;
+
+  /// L per 1000 km, from 500 km after the change.
+  final double? per1000;
+
+  /// Owner's manual norm, L per 1000 km.
+  final double norm;
+
+  factory OilTopUps.fromMap(Map<Object?, Object?> m) => OilTopUps(
+        list: [
+          for (final e in (m['list'] as List?) ?? const [])
+            (
+              ts: DateTime.fromMillisecondsSinceEpoch(((e as Map)['ts'] as num).toInt()),
+              odo: (e['odo'] as num).toDouble(),
+              liters: (e['liters'] as num).toDouble(),
+            ),
+        ],
+        liters: _d(m['liters']) ?? 0,
+        km: _d(m['km']),
+        per1000: _d(m['per1000']),
+        norm: _d(m['norm']) ?? 0.6,
       );
 }
 
@@ -434,6 +496,16 @@ class CarSettings {
   int get tolerance => (m['tolerance'] as num?)?.toInt() ?? 5;
   /// Fuel price, sum per liter (0 = not set). Updated by every refuel with a price.
   double get fuelPrice => _d(m['fuelPrice']) ?? 0;
+  /// VE corrected automatically on every full refuel (TripRecorder.calibrateVe).
+  bool get veAuto => m['veAuto'] as bool? ?? true;
+
+  /// actual / computed liters at the last auto-calibration.
+  double? get veLastRatio => _d(m['veLastRatio']);
+  DateTime? get veAutoAt =>
+      m['veAutoTs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['veAutoTs'] as num).toInt());
+
+  /// Home driving widget: 'l100' (consumption) or 'range' (km left on the fuel).
+  String get ecoView => m['ecoView'] as String? ?? 'l100';
   int get activeLimit => limitMode == 'highway' ? limitHighway : limitCity;
 }
 
@@ -456,6 +528,19 @@ class LogApi {
 
   static Future<void> setSetting(String key, Object value) =>
       _ch.invokeMethod('setSetting', {'key': key, 'value': value});
+
+  static Future<OilTopUps> oilTopUps() async =>
+      OilTopUps.fromMap((await _ch.invokeMapMethod<Object?, Object?>('oilTopUps')) ?? const {});
+
+  static Future<void> addOilTopUp(double liters) => _ch.invokeMethod('addOilTopUp', {'liters': liters});
+
+  static Future<void> deleteOilTopUp(DateTime ts) =>
+      _ch.invokeMethod('deleteOilTopUp', {'ts': ts.millisecondsSinceEpoch});
+
+  /// Collect a new personal warm-idle norm over the next 10 warm-idle minutes.
+  static Future<void> baselineStart() => _ch.invokeMethod('baselineStart');
+
+  static Future<void> baselineClear() => _ch.invokeMethod('baselineClear');
 
   static Future<void> setOdometer(double km) => _ch.invokeMethod('setOdometer', {'km': km});
 

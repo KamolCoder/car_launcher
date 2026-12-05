@@ -6,6 +6,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.max
 
 /**
@@ -44,6 +46,7 @@ object TripRecorder {
         ServiceItem("brake_fluid", "Тормозная жидкость", 45_000, 24),
         ServiceItem("belt", "Ремень генератора", 90_000, 72),
         ServiceItem("coolant", "Охлаждающая жидкость", 150_000, 60),
+        ServiceItem("gear_oil", "Масло МКПП (75W-85)", 105_000, 84),
     )
 
     private lateinit var db: CarDb
@@ -132,6 +135,10 @@ object TripRecorder {
         "limitMode" to prefs.getString("limit_mode", "city"),
         "tolerance" to prefs.getInt("tolerance", 5),
         "fuelPrice" to prefs.getFloat("fuel_price", 0f).toDouble(),
+        "ecoView" to prefs.getString("eco_view", "l100"),
+        "veAuto" to prefs.getBoolean("ve_auto", true),
+        "veLastRatio" to prefs.getFloat("ve_last_ratio", 0f).toDouble().takeIf { it > 0 },
+        "veAutoTs" to prefs.getLong("ve_auto_ts", 0L).takeIf { it > 0 },
     )
 
     @Synchronized
@@ -145,6 +152,8 @@ object TripRecorder {
             "limitMode" -> e.putString("limit_mode", value as String)
             "tolerance" -> e.putInt("tolerance", (value as Number).toInt())
             "fuelPrice" -> e.putFloat("fuel_price", (value as Number).toFloat().coerceAtLeast(0f))
+            "ecoView" -> e.putString("eco_view", value as String)
+            "veAuto" -> e.putBoolean("ve_auto", value as Boolean)
         }
         e.apply()
     }
@@ -369,6 +378,7 @@ object TripRecorder {
     @Synchronized
     fun addFuel(liters: Double, price: Double, full: Boolean) {
         flush(System.currentTimeMillis())
+        if (full) calibrateVe(liters)
         db.addFuel(System.currentTimeMillis(), odometer, liters, price, full, totalFuel)
         // The price paid at this station becomes the default for the next refuel
         if (price > 0) prefs.edit().putFloat("fuel_price", price.toFloat()).apply()
@@ -506,6 +516,83 @@ object TripRecorder {
     @Synchronized
     fun setServiceInterval(key: String, km: Int, months: Int) {
         prefs.edit().putInt("svc_${key}_km", km).putInt("svc_${key}_months", months).apply()
+    }
+
+    // ---------------------------------------------------------------- VE auto-calibration
+
+    /**
+     * Full refuel after a previous full one: the liters filled now (+ partial refuels in between)
+     * are what the engine really burned; the app computed totalFuel − prevFull.calcTotal.
+     *   ratio = actual / computed;  VE_new = VE · ratio;  VE = 0.7 · VE + 0.3 · VE_new (smoothing).
+     * Skipped below 5 computed liters or for ratios outside 0.6..1.5 (a not-really-full tank, a missed entry).
+     * VE only drives the MAP speed-density formula; with a MAF sensor it has no effect.
+     */
+    private fun calibrateVe(litersNow: Double) {
+        if (!prefs.getBoolean("ve_auto", true)) return
+        val all = fuelEntries()
+        val prevIndex = all.indexOfLast { it.full }
+        if (prevIndex < 0) return
+        val prev = all[prevIndex]
+        val computed = totalFuel - prev.calcTotal
+        val actual = litersNow + all.drop(prevIndex + 1).sumOf { it.liters }
+        if (computed < 5.0) return
+        val ratio = actual / computed
+        if (ratio < 0.6 || ratio > 1.5) return
+        val old = ve
+        val smoothed = (0.7 * old + 0.3 * old * ratio).coerceIn(0.4, 1.2)
+        prefs.edit()
+            .putFloat("ve", smoothed.toFloat())
+            .putFloat("ve_last_ratio", ratio.toFloat())
+            .putLong("ve_auto_ts", System.currentTimeMillis())
+            .apply()
+    }
+
+    // ---------------------------------------------------------------- oil top-ups
+
+    /** Normal oil consumption per the owner's manual: up to 0.6 L per 1000 km. */
+    private const val OIL_NORM_L_PER_1000 = 0.6
+
+    private fun oilTopUpsRaw(): JSONArray = try {
+        JSONArray(prefs.getString("oil_topups", "[]"))
+    } catch (e: Exception) {
+        JSONArray()
+    }
+
+    @Synchronized
+    fun addOilTopUp(liters: Double) {
+        val a = oilTopUpsRaw()
+        a.put(JSONObject().put("ts", System.currentTimeMillis()).put("odo", odometer).put("liters", liters))
+        prefs.edit().putString("oil_topups", a.toString()).apply()
+    }
+
+    @Synchronized
+    fun deleteOilTopUp(ts: Long) {
+        val a = oilTopUpsRaw()
+        val out = JSONArray()
+        for (i in 0 until a.length()) if (a.getJSONObject(i).getLong("ts") != ts) out.put(a.getJSONObject(i))
+        prefs.edit().putString("oil_topups", out.toString()).apply()
+    }
+
+    /**
+     * Top-ups since the last oil change and the consumption rate:
+     *   per1000 = Σ liters / (odometer − oil change odo) · 1000, shown from 500 km on.
+     */
+    @Synchronized
+    fun oilTopUps(): Map<String, Any?> {
+        val changeOdo = prefs.getString("svc_oil_odo", null)?.toDoubleOrNull()
+        val a = oilTopUpsRaw()
+        val list = (0 until a.length()).map { a.getJSONObject(it) }
+            .filter { changeOdo == null || it.getDouble("odo") >= changeOdo }
+            .map { mapOf("ts" to it.getLong("ts"), "odo" to it.getDouble("odo"), "liters" to it.getDouble("liters")) }
+        val liters = list.sumOf { it["liters"] as Double }
+        val km = changeOdo?.let { odometer - it }
+        return mapOf(
+            "list" to list,
+            "liters" to liters,
+            "km" to km,
+            "per1000" to if (km != null && km >= 500) liters / km * 1000 else null,
+            "norm" to OIL_NORM_L_PER_1000,
+        )
     }
 
     // ---------------------------------------------------------------- lists

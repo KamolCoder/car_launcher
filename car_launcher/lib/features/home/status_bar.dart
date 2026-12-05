@@ -141,6 +141,18 @@ class _StatusIcons extends ConsumerWidget {
       _ => AppColors.textTertiary,
     };
 
+    // Engine coolant: blue while cold (< 70 °C), amber from 101, red from 105 °C (overheating).
+    final coolant = obd.connected ? obd.values['coolant'] : null;
+    final coolantColor = coolant == null
+        ? AppColors.textSecondary
+        : coolant >= 105
+            ? AppColors.error
+            : coolant >= 101
+                ? AppColors.warning
+                : coolant < 70
+                    ? AppColors.cold
+                    : AppColors.textPrimary;
+
     final weatherIcon = weather == null ? null : weatherLook(weather.code, weather.isDay);
     const textStyle = TextStyle(fontSize: 18, color: AppColors.textSecondary, fontFeatures: AppText.tabular);
 
@@ -151,6 +163,12 @@ class _StatusIcons extends ConsumerWidget {
           Icon(weatherIcon.$2, size: 24, color: weatherIcon.$3),
           const SizedBox(width: 6),
           Text(formatTemp(weather.temp), style: textStyle.copyWith(color: AppColors.textPrimary)),
+          const SizedBox(width: 22),
+        ],
+        if (coolant != null) ...[
+          Icon(Icons.thermostat_rounded, size: 24, color: coolantColor),
+          const SizedBox(width: 2),
+          Text('${coolant.round()}°', style: textStyle.copyWith(color: coolantColor, fontWeight: FontWeight.w600)),
           const SizedBox(width: 22),
         ],
         Icon(

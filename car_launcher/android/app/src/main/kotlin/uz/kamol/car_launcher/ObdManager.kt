@@ -15,6 +15,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
+import kotlin.math.abs
 
 /**
  * ELM327 (Bluetooth Classic SPP) client.
@@ -69,6 +70,9 @@ object ObdManager {
     )
 
     private const val DTC_INTERVAL_MS = 5 * 60_000L
+
+    private const val MAX_SPEED_KMH = 250.0
+    private const val MAX_SPEED_CHANGE_KMH_S = 15.0
 
     /** ECU did not answer at all (wrong protocol / ignition off). */
     private class EcuException(message: String) : IOException(message)
@@ -341,6 +345,9 @@ object ObdManager {
         var slowIndex = 0
         var timeoutsInRow = 0
         var lastDtcRead = 0L
+        val speedGuard = SpeedGuard()
+        val rpmPid = fast.firstOrNull { it.key == "rpm" }
+        var stoppedTick = 0
 
         while (isActive(gen)) {
             if (dtcClearRequested) {
@@ -364,8 +371,16 @@ object ObdManager {
                     Log.w(TAG, "DTC read timeout")
                 }
             }
-            val cycle = fast + slow[slowIndex]
-            slowIndex = (slowIndex + 1) % slow.size
+            // Engine stopped: only rpm + battery voltage, several times a second, so the cranking dip is
+            // caught (HealthMonitor); every 10th cycle one slow PID keeps coolant etc. fresh.
+            val engineStopped = synchronized(this) { values["rpm"] }.let { it == null || it < 300 }
+            val cycle: List<Pid?> = if (engineStopped && rpmPid != null && stoppedTick++ % 10 != 0) {
+                listOf(rpmPid, null)
+            } else {
+                val c = if (engineStopped && rpmPid != null) listOf(rpmPid, null, slow[slowIndex]) else fast + slow[slowIndex]
+                slowIndex = (slowIndex + 1) % slow.size
+                c
+            }
             val update = HashMap<String, Double>()
             var speedTs: Long? = null
             for (pid in cycle) {
@@ -375,8 +390,16 @@ object ObdManager {
                         readVoltage(elm)?.let { update["voltage"] = it }
                     } else {
                         query01(elm, pid.pid)?.let(pid.decode)?.let {
-                            update[pid.key] = it
-                            if (pid.key == "speed") speedTs = System.currentTimeMillis()
+                            if (pid.key == "speed") {
+                                val now = System.currentTimeMillis()
+                                val ok = speedGuard.accept(it, now)
+                                if (ok != null) {
+                                    update["speed"] = ok
+                                    speedTs = now
+                                }
+                            } else {
+                                update[pid.key] = it
+                            }
                         }
                     }
                     timeoutsInRow = 0
@@ -396,6 +419,41 @@ object ObdManager {
                 publish()
             }
             if (fast.isEmpty()) Thread.sleep(200)
+        }
+    }
+
+    /**
+     * Drops implausible OBD speed readings (a garbled reply or a stale frame showed e.g. 103 km/h at a standstill).
+     *  - above 250 km/h: always rejected;
+     *  - change vs the last accepted value above 15 km/h per second + 5 km/h margin
+     *    (a Spark does 0-100 in ~13 s ≈ 8 km/h/s; hard braking ≈ 30 km/h/s is covered by the confirmation):
+     *    held back until the next reading confirms it (within 10 km/h);
+     *  - first reading of a session above 10 km/h also needs a confirmation.
+     * Not thread-safe: one instance per poll loop.
+     */
+    private class SpeedGuard {
+        private var last: Double? = null
+        private var lastTs = 0L
+        private var pending: Double? = null
+
+        fun accept(v: Double, now: Long): Double? {
+            if (v < 0 || v > MAX_SPEED_KMH) return null
+            val prev = last
+            val plausible = if (prev == null) {
+                v <= 10
+            } else {
+                val dt = (now - lastTs).coerceAtLeast(100L) / 1000.0
+                abs(v - prev) <= MAX_SPEED_CHANGE_KMH_S * dt + 5
+            }
+            val p = pending
+            if (plausible || (p != null && abs(v - p) <= 10)) {
+                last = v
+                lastTs = now
+                pending = null
+                return v
+            }
+            pending = v
+            return null
         }
     }
 

@@ -342,7 +342,7 @@ class _VoiceTileState extends State<_VoiceTile> {
                   ),
                 ),
                 Switch(
-                  value: _floating ?? true,
+                  value: _floating ?? false,
                   onChanged: _floating == null
                       ? null
                       : (v) {

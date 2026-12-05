@@ -813,12 +813,17 @@ class _ServiceTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return _Loader<List<ServiceEntry>>(
-      load: LogApi.serviceList,
-      builder: (context, items, reload) => ListView.separated(
-        itemCount: items.length + 1,
+    return _Loader<(List<ServiceEntry>, OilTopUps)>(
+      load: () async => (await LogApi.serviceList(), await LogApi.oilTopUps()),
+      builder: (context, data, reload) {
+        final (items, oil) = data;
+        return ListView.separated(
+        itemCount: items.length + 2,
         separatorBuilder: (_, __) => const SizedBox(height: 10),
         itemBuilder: (context, i) {
+          // Oil consumption card right after the oil change item
+          if (i == 1) return _OilTopUpPanel(oil: oil, reload: reload);
+          if (i > 1) i--;
           if (i == items.length) {
             return const Padding(
               padding: EdgeInsets.all(8),
@@ -908,6 +913,110 @@ class _ServiceTab extends ConsumerWidget {
             ),
           );
         },
+      );
+      },
+    );
+  }
+}
+
+/// Oil top-ups since the last change; consumption vs the owner's manual norm (up to 0.6 L / 1000 km):
+///   per1000 = Σ liters / km since change · 1000
+class _OilTopUpPanel extends StatelessWidget {
+  const _OilTopUpPanel({required this.oil, required this.reload});
+
+  final OilTopUps oil;
+  final VoidCallback reload;
+
+  @override
+  Widget build(BuildContext context) {
+    final per1000 = oil.per1000;
+    final high = per1000 != null && per1000 > oil.norm;
+    final color = per1000 == null
+        ? AppColors.textPrimary
+        : high
+            ? AppColors.error
+            : per1000 > oil.norm * 0.7
+                ? AppColors.warning
+                : AppColors.ok;
+    final detail = oil.km == null
+        ? 'Отметьте замену масла — расход считается от неё'
+        : oil.list.isEmpty
+            ? 'Доливов не было за ${formatKm(oil.km!)} км после замены'
+            : '${oil.liters.toStringAsFixed(2)} л за ${formatKm(oil.km!)} км · ${oil.list.length} долив.'
+                '${per1000 == null ? ' · расход покажется после 500 км' : ''}';
+
+    return Panel(
+      glow: high ? AppColors.error : null,
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Долив масла', style: TextStyle(fontSize: 21, color: AppColors.textPrimary)),
+                const SizedBox(height: 4),
+                Text(detail, style: const TextStyle(fontSize: 15, color: AppColors.textSecondary)),
+                if (high) ...[
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Выше нормы: проверьте течи, маслосъёмные колпачки/кольца, вентиляцию картера',
+                    style: TextStyle(fontSize: 15, color: AppColors.error),
+                  ),
+                ],
+                if (oil.list.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final t in oil.list.reversed.take(6))
+                        InputChip(
+                          label: Text('${_date(t.ts)} · ${t.liters.toStringAsFixed(2)} л', style: const TextStyle(fontSize: 14)),
+                          onDeleted: () async {
+                            if (await _confirm(context, 'Удалить долив ${t.liters.toStringAsFixed(2)} л от ${_date(t.ts)}?')) {
+                              await LogApi.deleteOilTopUp(t.ts);
+                              reload();
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 24),
+          SizedBox(
+            width: 170,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  per1000 == null ? '—' : '${per1000.toStringAsFixed(2)} л',
+                  style: TextStyle(fontSize: 24, color: color, fontFeatures: _tabular),
+                ),
+                Text(
+                  'на 1000 км · норма до ${oil.norm.toStringAsFixed(1)}',
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(fontSize: 15, color: AppColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          OutlinedButton(
+            onPressed: () async {
+              final liters = await askNumber(context, 'Сколько масла долили, л?');
+              if (liters != null && liters > 0 && liters < 4) {
+                await LogApi.addOilTopUp(liters);
+                reload();
+              }
+            },
+            style: OutlinedButton.styleFrom(minimumSize: const Size(140, 56)),
+            child: const Text('Долил', style: TextStyle(fontSize: 18)),
+          ),
+        ],
       ),
     );
   }

@@ -25,10 +25,11 @@ class FloatingMic(private val context: Context) {
 
     companion object {
         private const val PREFS = "voice"
-        const val KEY_ENABLED = "floating"
+        /** New key: the button is now off by default (old "floating" = true is ignored). */
+        const val KEY_ENABLED = "floating_v2"
 
         fun isEnabled(context: Context) =
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
 
         fun setEnabled(context: Context, on: Boolean) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ENABLED, on).apply()

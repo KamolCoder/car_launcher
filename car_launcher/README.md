@@ -44,7 +44,7 @@ compact layout; «Полный экран» returns to the home launcher.
 
 ## Logic
 
-- Charger connected for 1.5 s → ignition ON → launcher to front (wakes screen) → Yandex Music play.
+- Charger connected for 1.5 s → ignition ON → launcher to front (wakes screen). Music is not started automatically.
 - Charger gone for 8 s → ignition OFF → pause music → close split screen, launcher to front →
   kill background processes of Navigator / Maps / Music / YouTube → screen off (`lockNow`, needs
   «Выключение экрана» = device admin in Settings; without it the system screen timeout applies).
@@ -115,7 +115,7 @@ by swiping elsewhere or with the dock.
 
 ## Voice commands
 
-Mic button in the dock and a draggable floating mic over other apps (ignition ON, launcher not on screen;
+Mic button in the dock; optional draggable floating mic over other apps (off by default, Settings → Голосовые команды; ignition ON, launcher not on screen;
 toggle in Настройки). Tap → `VoiceActivity` (translucent, own task) → Android `SpeechRecognizer`
 (ru-RU, offline preferred) → `VoiceCommands.kt` → TextToSpeech reply.
 

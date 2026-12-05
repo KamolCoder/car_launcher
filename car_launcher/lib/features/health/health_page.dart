@@ -63,7 +63,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(height: 200, child: _IndexPanel(report: report, horizontal: true)),
+              SizedBox(height: 200, child: _IndexPanel(report: report, health: obd.health, horizontal: true)),
               const SizedBox(height: 14),
               Expanded(child: right),
             ],
@@ -77,7 +77,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(flex: 5, child: _IndexPanel(report: report)),
+                  Expanded(flex: 5, child: _IndexPanel(report: report, health: obd.health)),
                   const SizedBox(height: 20),
                   Expanded(flex: 6, child: _DtcPanel(dtc: obd.dtc, connected: obd.connected)),
                 ],
@@ -95,9 +95,10 @@ class _HealthPageState extends ConsumerState<HealthPage> {
 // ------------------------------------------------------------------ index
 
 class _IndexPanel extends StatelessWidget {
-  const _IndexPanel({required this.report, this.horizontal = false});
+  const _IndexPanel({required this.report, required this.health, this.horizontal = false});
 
   final HealthReport report;
+  final HealthData health;
   final bool horizontal;
 
   @override
@@ -141,6 +142,8 @@ class _IndexPanel extends StatelessWidget {
           textAlign: horizontal ? TextAlign.start : TextAlign.center,
           style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, height: 1.3),
         ),
+        const SizedBox(height: 6),
+        _BaselineButton(health: health, enabled: report.connected),
       ],
     );
 
@@ -150,6 +153,61 @@ class _IndexPanel extends StatelessWidget {
       child: horizontal
           ? Row(children: [ring, const SizedBox(width: 24), Expanded(child: caption)])
           : Column(children: [Expanded(child: Center(child: ring)), const SizedBox(height: 10), caption]),
+    );
+  }
+}
+
+/// "Remember as normal": collects the next 10 warm-idle minutes as the personal norm.
+/// Best right after a service, when the car is known to be healthy.
+class _BaselineButton extends StatelessWidget {
+  const _BaselineButton({required this.health, required this.enabled});
+
+  final HealthData health;
+  final bool enabled;
+
+  static String _date(DateTime d) => '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.${d.year}';
+
+  Future<void> _confirm(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Запомнить норму'),
+        content: const Text(
+          'Следующие 10 минут прогретого холостого хода станут вашей личной нормой: обороты, MAP, '
+          'коррекции, нагрузка, угол зажигания. Делайте это, когда машина исправна — например, сразу после ТО.\n\n'
+          'Потом приложение покажет, если параметры начнут уходить от неё.',
+          style: TextStyle(fontSize: 18, height: 1.35),
+        ),
+        actions: [
+          if (health.baseline.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await LogApi.baselineClear();
+                if (context.mounted) Navigator.of(context).pop(false);
+              },
+              child: const Text('Сбросить', style: TextStyle(color: AppColors.error)),
+            ),
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Отмена')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Начать')),
+        ],
+      ),
+    );
+    if (ok == true) await LogApi.baselineStart();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = health.baselineProgress;
+    final at = health.baselineAt;
+    final text = progress != null
+        ? 'Запоминаю норму: $progress / ${HealthData.baselineSamples} мин ХХ'
+        : at != null
+            ? 'Ваша норма от ${_date(at)}'
+            : 'Запомнить норму';
+    return TextButton.icon(
+      onPressed: enabled || at != null ? () => _confirm(context) : null,
+      icon: Icon(progress != null ? Icons.hourglass_top_rounded : Icons.bookmark_add_rounded, size: 20),
+      label: Text(text, style: const TextStyle(fontSize: 16)),
     );
   }
 }

@@ -26,7 +26,10 @@ abstract class BaseCarActivity : FlutterActivity() {
         private const val OBD_STATE_CHANNEL = "car_launcher/obd_state"
         private const val LOG_CHANNEL = "car_launcher/log"
         private const val VOICE_CHANNEL = "car_launcher/voice"
-        private val LOG_MUTATIONS = setOf("setSetting", "setOdometer", "addFuel", "deleteFuel", "serviceDone", "setServiceInterval")
+        private val LOG_MUTATIONS = setOf(
+            "setSetting", "setOdometer", "addFuel", "deleteFuel", "serviceDone", "setServiceInterval",
+            "baselineStart", "baselineClear", "addOilTopUp", "deleteOilTopUp",
+        )
         private const val REQUEST_BLUETOOTH = 4201
     }
 
@@ -56,6 +59,7 @@ abstract class BaseCarActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         MediaHub.init(this)
         TripRecorder.init(this)
+        HealthMonitor.init(this)
         ObdManager.init(this)
         CarState.readBattery(this)
         CarState.addListener(ignitionListener)
@@ -266,6 +270,23 @@ abstract class BaseCarActivity : FlutterActivity() {
                     "tripList" -> result.success(TripRecorder.tripList(call.argument<Number>("limit")?.toInt() ?: 50))
                     "accelList" -> result.success(TripRecorder.accelList())
                     "healthHistory" -> result.success(HealthMonitor.history(call.argument<Number>("days")?.toInt() ?: 90))
+                    "oilTopUps" -> result.success(TripRecorder.oilTopUps())
+                    "addOilTopUp" -> {
+                        TripRecorder.addOilTopUp(call.argument<Number>("liters")!!.toDouble())
+                        result.success(null)
+                    }
+                    "deleteOilTopUp" -> {
+                        TripRecorder.deleteOilTopUp(call.argument<Number>("ts")!!.toLong())
+                        result.success(null)
+                    }
+                    "baselineStart" -> {
+                        HealthMonitor.startBaseline()
+                        result.success(null)
+                    }
+                    "baselineClear" -> {
+                        HealthMonitor.clearBaseline()
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
                 // Push fresh counters (odometer, fuel left...) to the UI even without OBD traffic

@@ -32,11 +32,14 @@ class AnimatedNumber extends StatelessWidget {
   }
 }
 
-// ------------------------------------------------------------------ car stage
+// ------------------------------------------------------------------ car card
 
-/// Car silhouette in the middle of the home page with key readings under it.
-class CarStage extends ConsumerWidget {
-  const CarStage({super.key});
+/// Small car picture (glow and DRL tinted by the car state) with battery voltage and OBD link.
+/// Tap: car health page.
+class CarMiniCard extends ConsumerWidget {
+  const CarMiniCard({super.key, this.onTap});
+
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -46,84 +49,55 @@ class CarStage extends ConsumerWidget {
           error: (_, __) => ObdState.unknown,
         );
     final alert = carAlert(obd);
-    final color = alertColor(alert);
     final v = obd.connected ? obd.values : const <String, double>{};
+    final voltage = v['voltage'];
 
-    return Column(
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Text('CHEVROLET SPARK', style: AppText.label.copyWith(color: AppColors.textTertiary)),
-        ),
-        Expanded(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: CarSilhouette(color: color),
-            ),
-          ),
-        ),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            _Chip(
-              icon: Icons.thermostat_rounded,
-              text: v['coolant'] == null ? 'ОЖ —' : 'ОЖ ${v['coolant']!.round()}°',
-              color: _coolantColor(v['coolant']),
-            ),
-            _Chip(
-              icon: Icons.battery_std_rounded,
-              text: v['voltage'] == null ? 'АКБ —' : 'АКБ ${v['voltage']!.toStringAsFixed(1)} В',
-              color: voltageBad(v) ? AppColors.warning : AppColors.textPrimary,
-            ),
-            _Chip(
-              icon: obd.connected ? Icons.link_rounded : Icons.link_off_rounded,
-              text: obd.connected ? 'OBD' : obdStatusText(obd),
-              color: obd.connected ? AppColors.ok : AppColors.textSecondary,
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ObdScreen())),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  static Color _coolantColor(double? t) {
-    if (t == null) return AppColors.textPrimary;
-    if (t >= 105) return AppColors.error;
-    if (t >= 101) return AppColors.warning;
-    if (t < 60) return AppColors.cold;
-    return AppColors.textPrimary;
-  }
-}
-
-class _Chip extends StatelessWidget {
-  const _Chip({required this.icon, required this.text, required this.color, this.onTap});
-
-  final IconData icon;
-  final String text;
-  final Color color;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
-          color: AppColors.glass,
-          border: Border.all(color: AppColors.glassBorder),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+      child: Panel(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        glow: alert == CarAlert.normal ? null : alertColor(alert),
+        child: Column(
           children: [
-            Icon(icon, size: 18, color: color),
-            const SizedBox(width: 6),
-            Text(text, style: TextStyle(fontSize: 16, color: color, fontFeatures: AppText.tabular)),
+            Expanded(child: Center(child: CarSilhouette(color: alertColor(alert)))),
+            const SizedBox(height: 4),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.battery_std_rounded, size: 16, color: voltageBad(v) ? AppColors.warning : AppColors.textSecondary),
+                const SizedBox(width: 4),
+                Text(
+                  voltage == null ? '—' : '${voltage.toStringAsFixed(1)} В',
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: voltageBad(v) ? AppColors.warning : AppColors.textPrimary,
+                    fontFeatures: AppText.tabular,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                GestureDetector(
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ObdScreen())),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        obd.connected ? Icons.link_rounded : Icons.link_off_rounded,
+                        size: 16,
+                        color: obd.connected ? AppColors.ok : AppColors.textSecondary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        obd.connected ? 'OBD' : obdStatusText(obd),
+                        style: TextStyle(fontSize: 15, color: obd.connected ? AppColors.ok : AppColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            ),
           ],
         ),
       ),
@@ -342,9 +316,63 @@ class RefuelCard extends ConsumerWidget {
   }
 }
 
-/// Oil change countdown: amber below 500 km, red when overdue.
-class OilCard extends ConsumerWidget {
-  const OilCard({super.key, this.onTap});
+/// Compact card: icon, small caption over the value. For secondary info that must not take space.
+class InfoLine extends StatelessWidget {
+  const InfoLine({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.color = AppColors.textPrimary,
+    this.onTap,
+    this.glow,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+  final VoidCallback? onTap;
+  final Color? glow;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Panel(
+        glow: glow,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            Icon(icon, size: 22, color: AppColors.textSecondary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(label, maxLines: 1, style: AppText.label.copyWith(fontSize: 11)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      value,
+                      style: TextStyle(fontSize: 20, color: color, fontWeight: FontWeight.w500, fontFeatures: AppText.tabular),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Oil change countdown in one line: amber below 500 km, red when overdue.
+class OilLine extends ConsumerWidget {
+  const OilLine({super.key, this.onTap});
 
   final VoidCallback? onTap;
 
@@ -352,24 +380,37 @@ class OilCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final left = ref.watch(liveLogProvider).oilKmLeft;
     final color = left == null
-        ? AppColors.textPrimary
+        ? AppColors.textSecondary
         : left < 0
             ? AppColors.error
             : left < 500
                 ? AppColors.warning
                 : AppColors.textPrimary;
-
-    return InfoCard(
-      label: 'МАСЛО',
+    return InfoLine(
       icon: Icons.oil_barrel_rounded,
-      onTap: onTap,
+      label: 'МАСЛО',
+      value: left == null ? 'отметьте' : (left < 0 ? 'просрочено' : '${formatKm(left)} км'),
+      color: color,
       glow: left != null && left < 500 ? color : null,
-      caption: left == null
-          ? 'отметьте замену'
-          : left < 0
-              ? 'замена просрочена'
-              : 'до замены',
-      child: ValueUnit(value: left == null ? '—' : formatKm(left), unit: 'км', color: color),
+      onTap: onTap,
+    );
+  }
+}
+
+/// Odometer in one line.
+class OdometerLine extends ConsumerWidget {
+  const OdometerLine({super.key, this.onTap});
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final odo = ref.watch(liveLogProvider).odometer;
+    return InfoLine(
+      icon: Icons.speed_rounded,
+      label: 'ПРОБЕГ',
+      value: odo == null ? '—' : '${formatKm(odo)} км',
+      onTap: onTap,
     );
   }
 }

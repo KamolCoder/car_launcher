@@ -84,6 +84,7 @@ class CarModeService : Service() {
         startInForeground()
         MediaHub.init(this)
         TripRecorder.init(this)
+        HealthMonitor.init(this)
         ObdManager.init(this) // before CarState.update: follows ignition via CarState listener
         registerPowerReceiver()
         // Silent sync: no autoplay just because the app was (re)started
@@ -113,9 +114,9 @@ class CarModeService : Service() {
         if (on) runIgnitionOnActions() else runIgnitionOffActions()
     }
 
+    /** Ignition ON: only wake the screen with the launcher in front; music is started by the driver. */
     private fun runIgnitionOnActions() {
         SystemActions.bringLauncherToFront(this) // wakes the screen (setTurnScreenOn in MainActivity)
-        handler.postDelayed({ MediaHub.ensureYandexPlaying() }, 1_000)
     }
 
     /**

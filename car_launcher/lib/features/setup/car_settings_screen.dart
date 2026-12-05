@@ -96,6 +96,16 @@ class CarSettingsScreen extends ConsumerWidget {
                 if (ve != null) await _set(ref, 've', ve);
               },
             ),
+            _Row(
+              title: 'Автокалибровка VE',
+              subtitle: s.veLastRatio == null
+                  ? 'При каждой полной заправке VE подстраивается: залито / рассчитано, со сглаживанием 30 %. '
+                      'Нужны две полные заправки подряд'
+                  : 'Последняя: залито / рассчитано = ${s.veLastRatio!.toStringAsFixed(3)}'
+                      '${s.veAutoAt == null ? '' : ', ${s.veAutoAt!.day}.${s.veAutoAt!.month.toString().padLeft(2, '0')}'}. '
+                      'VE = 0.7·VE + 0.3·VE·отношение',
+              trailing: Switch(value: s.veAuto, onChanged: (v) => _set(ref, 'veAuto', v)),
+            ),
           ],
         ),
       ),
