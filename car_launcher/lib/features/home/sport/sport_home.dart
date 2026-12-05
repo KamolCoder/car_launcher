@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/platform/native_bridge.dart';
 import '../../../core/providers.dart';
 import '../../../core/theme.dart';
+import '../../music/round_button.dart';
 import '../../obd/gear.dart';
 import '../../weather/weather.dart';
 import '../eco_bar.dart';
@@ -150,11 +151,22 @@ class _EcoBadge extends StatelessWidget {
 /// Selected tab, kept across rebuilds and theme switches.
 final _infoTab = ValueNotifier<int>(0);
 
+/// Direction of the last tab change: 1 = next (content comes from below), -1 = previous.
+int _infoDir = 1;
+
+void _selectTab(int i) {
+  if (i == _infoTab.value || i < 0 || i >= InfoScreen.tabCount) return;
+  HapticFeedback.selectionClick();
+  _infoDir = i > _infoTab.value ? 1 : -1;
+  _infoTab.value = i;
+}
+
 /// Left "cluster screen": coolant + outside temp on top, icon tabs, content, fuel gauge at the bottom.
 class InfoScreen extends ConsumerWidget {
   const InfoScreen({super.key});
 
   static const lcdBlue = Color(0xFF2F7BFF);
+  static int get tabCount => _tabs.length;
   static const _tabs = [
     Icons.music_note_rounded,
     Icons.route_rounded,
@@ -210,10 +222,7 @@ class InfoScreen extends ConsumerWidget {
                   Expanded(
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        _infoTab.value = i;
-                      },
+                      onTap: () => _selectTab(i),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
                         height: 48,
@@ -235,11 +244,32 @@ class InfoScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 12),
+          // Vertical swipe: up = next tab, down = previous (horizontal swipe turns launcher pages)
           Expanded(
-            child: ValueListenableBuilder<int>(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onVerticalDragEnd: (d) {
+                final v = d.primaryVelocity ?? 0;
+                if (v < -250) _selectTab(_infoTab.value + 1);
+                if (v > 250) _selectTab(_infoTab.value - 1);
+              },
+              child: ValueListenableBuilder<int>(
               valueListenable: _infoTab,
               builder: (context, tab, _) => AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
+                duration: const Duration(milliseconds: 260),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                layoutBuilder: (current, previous) => Stack(children: [...previous, if (current != null) current]),
+                transitionBuilder: (child, anim) {
+                  final incoming = child.key == ValueKey(tab);
+                  final from = Offset(0, (incoming ? _infoDir : -_infoDir) * 0.35);
+                  return ClipRect(
+                    child: SlideTransition(
+                      position: Tween(begin: from, end: Offset.zero).animate(anim),
+                      child: FadeTransition(opacity: anim, child: child),
+                    ),
+                  );
+                },
                 child: KeyedSubtree(
                   key: ValueKey(tab),
                   child: switch (tab) {
@@ -250,6 +280,7 @@ class InfoScreen extends ConsumerWidget {
                   },
                 ),
               ),
+            ),
             ),
           ),
           const SizedBox(height: 12),
@@ -375,44 +406,50 @@ class _MusicTab extends ConsumerWidget {
       }
     }
 
-    final controls = Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _IconBtn(Icons.skip_previous_rounded, NativeBridge.previous),
-        _IconBtn(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, playPause, big: true),
-        _IconBtn(Icons.skip_next_rounded, NativeBridge.next),
-      ],
-    );
+    Widget controls(double big) => Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            RoundButton(icon: Icons.skip_previous_rounded, size: big * 0.78, onTap: NativeBridge.previous),
+            RoundButton(
+              icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: big,
+              filled: true,
+              onTap: playPause,
+            ),
+            RoundButton(icon: Icons.skip_next_rounded, size: big * 0.78, onTap: NativeBridge.next),
+          ],
+        );
+    final title = media?.title ?? (has ? '—' : 'Нажмите ▶ — Яндекс Музыка');
+    final artist = media?.artist ?? '';
 
     return LayoutBuilder(builder: (context, box) {
-      // Low screen (split screen): one line "title · artist" + buttons
-      if (box.maxHeight < 150) {
+      // Low screen (split screen): small one-line track info + big buttons
+      if (box.maxHeight < 170) {
+        final big = box.maxHeight.clamp(48.0, 84.0);
         return Row(
           children: [
             Expanded(
+              flex: 2,
               child: Text(
-                [media?.title, media?.artist].whereType<String>().join(' · ').ifEmpty('Яндекс Музыка'),
+                [title, artist].where((e) => e.isNotEmpty).join(' · '),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 18, color: Colors.white),
+                style: const TextStyle(fontSize: 15, color: Colors.white),
               ),
             ),
-            controls,
+            const SizedBox(width: 8),
+            Expanded(flex: 3, child: controls(big)),
           ],
         );
       }
-      return _full(art, has, media, controls);
-    });
-  }
-
-  Widget _full(Uint8List? art, bool has, MediaState? media, Widget controls) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.all(12),
+      // Compact track line on top, the rest goes to the buttons
+      final big = (box.maxHeight - 80 - 12).clamp(56.0, 120.0);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 80,
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
               gradient: LinearGradient(
@@ -420,74 +457,47 @@ class _MusicTab extends ConsumerWidget {
               ),
               border: Border.all(color: const Color(0x558DB6FF)),
             ),
-            child: LayoutBuilder(
-              builder: (context, box) => Row(
+            child: Row(
               children: [
-                SizedBox.square(
-                  dimension: box.maxHeight.clamp(0.0, box.maxWidth * 0.35),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: SizedBox.square(
+                    dimension: 60,
                     child: art != null
                         ? Image.memory(art, fit: BoxFit.cover, gaplessPlayback: true)
                         : const ColoredBox(
                             color: Color(0x33FFFFFF),
-                            child: Icon(Icons.music_note_rounded, size: 40, color: Colors.white),
+                            child: Icon(Icons.music_note_rounded, size: 30, color: Colors.white),
                           ),
                   ),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Text(
-                        media?.title ?? (has ? '—' : 'Нажмите ▶ — Яндекс Музыка'),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 22, color: Colors.white, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        media?.artist ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 17, color: Color(0xFFD0DCF2)),
-                      ),
+                      Text(title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 17, color: Colors.white, fontWeight: FontWeight.w600)),
+                      if (artist.isNotEmpty)
+                        Text(artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 14, color: Color(0xFFD0DCF2))),
                     ],
                   ),
                 ),
               ],
             ),
-            ),
           ),
-        ),
-        const SizedBox(height: 4),
-        Center(child: controls),
-      ],
-    );
-  }
-}
-
-class _IconBtn extends StatelessWidget {
-  const _IconBtn(this.icon, this.onTap, {this.big = false});
-
-  final IconData icon;
-  final VoidCallback onTap;
-  final bool big;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-        padding: EdgeInsets.zero,
-        constraints: BoxConstraints.tightFor(width: big ? 60 : 52, height: 52),
-        onPressed: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
-        iconSize: big ? 48 : 38,
-        color: Colors.white,
-        icon: Icon(icon),
+          const SizedBox(height: 12),
+          Expanded(child: Center(child: controls(big))),
+        ],
       );
+    });
+  }
 }
 
 /// Label · value rows, LCD style.
