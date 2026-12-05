@@ -4,11 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
-import '../../core/widgets/arc_gauge.dart';
 import '../../core/widgets/panel.dart';
 import '../car/car_alert.dart';
 import '../car/car_silhouette.dart';
 import '../obd/gear.dart';
+import 'lexus_gauge.dart';
 import '../obd/obd_screen.dart';
 
 /// Number that glides to the new value instead of jumping.
@@ -110,9 +110,6 @@ class CarMiniCard extends ConsumerWidget {
 class SpeedCard extends ConsumerWidget {
   const SpeedCard({super.key});
 
-  /// Arc scale, km/h.
-  static const _max = 180.0;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final speed = ref.watch(currentSpeedProvider);
@@ -127,67 +124,53 @@ class SpeedCard extends ConsumerWidget {
         );
     final radarColor = radar == null ? null : RadarChip.colorFor(radar);
 
-    return Panel(
-      padding: const EdgeInsets.all(16),
-      glow: radar != null && radar.alert && radar.over ? AppColors.error : null,
-      child: Stack(
-        children: [
-          Positioned.fill(child: _speedGauge(kmh, speed.fromGps, rpm, gear, values, radar?.alert == true ? radarColor : null)),
-          // Next camera ahead sits in the opening at the bottom of the arc
-          if (radar != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Center(child: RadarChip(radar: radar)),
-            ),
-        ],
-      ),
-    );
-  }
+    final accent = rpm == null ? AppColors.textPrimary : LexusGauge.accentFor(rpm);
 
-  Widget _speedGauge(double? kmh, bool fromGps, double? rpm, int? gear, Map<String, double> values, Color? arcColor) {
-    return ArcGauge(
-        fraction: (kmh ?? 0) / _max,
-        color: arcColor ?? AppColors.accent,
-        child: Padding(
-          padding: const EdgeInsets.all(36),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedNumber(value: kmh, style: AppText.display.copyWith(fontSize: 110, letterSpacing: -4)),
-                const SizedBox(height: 6),
-                Text(fromGps ? 'КМ/Ч · GPS' : 'КМ/Ч', style: AppText.label),
-                if (rpm != null) ...[
-                  const SizedBox(height: 14),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        gear == null ? 'N' : '$gear',
-                        style: TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w500,
-                          color: gear == null ? AppColors.textTertiary : AppColors.textPrimary,
-                        ),
-                      ),
-                      if (shouldUpshift(values, gear))
-                        const Icon(Icons.keyboard_double_arrow_up_rounded, size: 28, color: AppColors.ok),
-                      const SizedBox(width: 16),
-                      Text(
-                        '${((rpm / 10).round() * 10)} об/мин',
-                        style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
-                      ),
-                    ],
+    return Panel(
+      padding: const EdgeInsets.all(12),
+      glow: radar != null && radar.alert && radar.over ? AppColors.error : null,
+      child: Center(
+        child: LexusGauge(
+          rpm: rpm,
+          alert: radar?.alert == true ? radarColor : null,
+          // Next camera ahead sits in the opening at the bottom of the ring
+          bottom: radar == null ? null : RadarChip(radar: radar),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    rpm == null ? ' ' : (gear == null ? 'N' : '$gear'),
+                    style: TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w500,
+                      color: gear == null ? AppColors.textTertiary : accent.withValues(alpha: 0.9),
+                    ),
                   ),
+                  if (shouldUpshift(values, gear))
+                    const Icon(Icons.keyboard_double_arrow_up_rounded, size: 28, color: AppColors.ok),
                 ],
+              ),
+              AnimatedNumber(
+                value: kmh,
+                style: AppText.display.copyWith(fontSize: 112, fontWeight: FontWeight.w200, letterSpacing: -4, height: 1),
+              ),
+              const SizedBox(height: 4),
+              Text(speed.fromGps ? 'КМ/Ч · GPS' : 'КМ/Ч', style: AppText.label),
+              if (rpm != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '${(rpm / 10).round() * 10} об/мин',
+                  style: TextStyle(fontSize: 16, color: accent.withValues(alpha: 0.85), fontFeatures: AppText.tabular),
+                ),
               ],
-            ),
+            ],
           ),
         ),
-      );
+      ),
+    );
   }
 }
 
