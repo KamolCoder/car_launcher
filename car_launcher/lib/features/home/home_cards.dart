@@ -144,26 +144,26 @@ class SpeedCard extends ConsumerWidget {
                   Text(
                     rpm == null ? ' ' : (gear == null ? 'N' : '$gear'),
                     style: TextStyle(
-                      fontSize: 30,
+                      fontSize: 46,
                       fontWeight: FontWeight.w500,
                       color: gear == null ? AppColors.textTertiary : accent.withValues(alpha: 0.9),
                     ),
                   ),
                   if (shouldUpshift(values, gear))
-                    const Icon(Icons.keyboard_double_arrow_up_rounded, size: 28, color: AppColors.ok),
+                    const Icon(Icons.keyboard_double_arrow_up_rounded, size: 40, color: AppColors.ok),
                 ],
               ),
               AnimatedNumber(
                 value: kmh,
-                style: AppText.display.copyWith(fontSize: 112, fontWeight: FontWeight.w200, letterSpacing: -4, height: 1),
+                style: AppText.display.copyWith(fontSize: 156, fontWeight: FontWeight.w200, letterSpacing: -5, height: 1),
               ),
               const SizedBox(height: 4),
-              Text(speed.fromGps ? 'КМ/Ч · GPS' : 'КМ/Ч', style: AppText.label),
+              Text(speed.fromGps ? 'КМ/Ч · GPS' : 'КМ/Ч', style: AppText.label.copyWith(fontSize: 19)),
               if (rpm != null) ...[
                 const SizedBox(height: 10),
                 Text(
                   '${(rpm / 10).round() * 10} об/мин',
-                  style: TextStyle(fontSize: 16, color: accent.withValues(alpha: 0.85), fontFeatures: AppText.tabular),
+                  style: TextStyle(fontSize: 23, color: accent.withValues(alpha: 0.85), fontFeatures: AppText.tabular),
                 ),
               ],
             ],

@@ -103,8 +103,8 @@ class _ConsumptionView extends StatelessWidget {
         children: [
           AnimatedContainer(
             duration: const Duration(milliseconds: 600),
-            width: 10,
-            height: 10,
+            width: 12,
+            height: 12,
             decoration: BoxDecoration(
               color: color,
               shape: BoxShape.circle,
@@ -117,7 +117,7 @@ class _ConsumptionView extends StatelessWidget {
               score == null ? 'СТИЛЬ · 20 МИН' : '${labelFor(score)} · ${score.round()}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: color),
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: color),
             ),
           ),
         ],
@@ -165,7 +165,7 @@ class _RangeView extends ConsumerWidget {
       title: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.local_gas_station_rounded, size: 20, color: low ? AppColors.warning : AppColors.textSecondary),
+          Icon(Icons.local_gas_station_rounded, size: 24, color: low ? AppColors.warning : AppColors.textSecondary),
           const SizedBox(width: 8),
           Flexible(
             child: Text(
@@ -173,7 +173,7 @@ class _RangeView extends ConsumerWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 18,
+                fontSize: 22,
                 fontWeight: FontWeight.w600,
                 color: low ? AppColors.warning : AppColors.textPrimary,
                 fontFeatures: AppText.tabular,
@@ -183,13 +183,12 @@ class _RangeView extends ConsumerWidget {
         ],
       ),
       subtitle: subtitle,
-      fuelPct: fuel.pct,
     );
   }
 }
 
 /// Compact layout: big value + unit on the left, title / subtitle on the right.
-/// [fuelPct] draws a thin tank gauge under the title (range view).
+/// (Tank level is the vertical gauge at the right edge, FuelColumn.)
 class _TwoSided extends StatelessWidget {
   const _TwoSided({
     required this.big,
@@ -197,7 +196,6 @@ class _TwoSided extends StatelessWidget {
     required this.bigColor,
     required this.title,
     required this.subtitle,
-    this.fuelPct,
   });
 
   final String big;
@@ -205,7 +203,6 @@ class _TwoSided extends StatelessWidget {
   final Color bigColor;
   final Widget title;
   final String subtitle;
-  final double? fuelPct;
 
   @override
   Widget build(BuildContext context) {
@@ -216,9 +213,9 @@ class _TwoSided extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.baseline,
           textBaseline: TextBaseline.alphabetic,
           children: [
-            Text(big, style: AppText.display.copyWith(fontSize: 46, fontWeight: FontWeight.w300, color: bigColor)),
-            const SizedBox(width: 6),
-            Text(unit, style: AppText.label),
+            Text(big, style: AppText.display.copyWith(fontSize: 64, fontWeight: FontWeight.w300, color: bigColor)),
+            const SizedBox(width: 8),
+            Text(unit, style: AppText.label.copyWith(fontSize: 18)),
           ],
         ),
         const SizedBox(width: 20),
@@ -229,26 +226,11 @@ class _TwoSided extends StatelessWidget {
             children: [
               title,
               const SizedBox(height: 4),
-              if (fuelPct != null) ...[
-                SizedBox(
-                  width: 120,
-                  height: 4,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(2),
-                    child: LinearProgressIndicator(
-                      value: (fuelPct! / 100).clamp(0.0, 1.0),
-                      backgroundColor: Colors.white.withValues(alpha: 0.12),
-                      color: fuelPct! < 15 ? AppColors.warning : AppColors.accent,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-              ],
               Text(
                 subtitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
+                style: const TextStyle(fontSize: 18, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
               ),
             ],
           ),

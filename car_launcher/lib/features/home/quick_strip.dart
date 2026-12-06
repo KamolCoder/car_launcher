@@ -311,7 +311,8 @@ class _PrayerChipState extends ConsumerState<_PrayerChip> {
     return _Chip(
       icon: Icons.access_time_filled_rounded,
       title: '${prayer.label} ${_hm(at)}',
-      detail: 'через ${formatCountdown(left)}',
+      // Split screen: no room for the word, the countdown alone is clear
+      detail: widget.compact ? formatCountdown(left) : 'через ${formatCountdown(left)}',
       color: soon ? AppColors.accent : AppColors.textPrimary,
       highlight: soon,
       compact: widget.compact,
@@ -381,7 +382,7 @@ class _FuelChip extends ConsumerWidget {
         .when(data: (n) => n, loading: () => null, error: (_, __) => null);
     final liters = pct / 100 * AppConfig.fuelTankL;
     final color = pct < 10 ? AppColors.error : AppColors.warning;
-    final tank = 'бак ${pct.round()} % · ${liters.toStringAsFixed(0)} л';
+    final tank = compact ? '${pct.round()} %' : 'бак ${pct.round()} % · ${liters.toStringAsFixed(0)} л';
     return _Chip(
       icon: Icons.local_gas_station_rounded,
       title: nearest == null
