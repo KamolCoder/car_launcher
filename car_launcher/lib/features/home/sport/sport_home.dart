@@ -13,6 +13,7 @@ import '../../obd/gear.dart';
 import '../../weather/weather.dart';
 import '../eco_bar.dart';
 import '../home_cards.dart';
+import '../quick_strip.dart';
 import '../status_bar.dart';
 import 'sport_gauge.dart';
 
@@ -32,6 +33,7 @@ class SportHome extends ConsumerWidget {
       children: [
         StatusBar(compact: compact),
         SizedBox(height: gap),
+        QuickStrip(compact: compact, gap: gap),
         Expanded(
           child: compact
               ? Column(
@@ -86,7 +88,13 @@ class _GaugeArea extends ConsumerWidget {
               children: [
                 AnimatedNumber(
                   value: speed.kmh,
-                  style: const TextStyle(fontSize: 120, fontWeight: FontWeight.w400, color: Colors.white, height: 1),
+                  // Red while a camera is close and the speed is above its limit
+                  style: TextStyle(
+                    fontSize: 120,
+                    fontWeight: FontWeight.w400,
+                    color: radar != null && radar.alert && radar.over ? AppColors.error : Colors.white,
+                    height: 1,
+                  ),
                 ),
                 Text(speed.fromGps ? 'км/ч · GPS' : 'км/ч',
                     style: const TextStyle(fontSize: 22, color: Color(0xFFB8C0CC))),
@@ -113,15 +121,22 @@ class _GaugeArea extends ConsumerWidget {
                 const SizedBox(height: 8),
                 SizedBox(height: 30, child: eco != null && eco.score >= 70 ? const _EcoBadge() : null),
                 const SizedBox(height: 10),
-                Text(
-                  odo == null ? 'ODO —' : 'ODO  ${formatKm(odo)} km',
-                  style: const TextStyle(fontSize: 24, color: Colors.white, fontFeatures: AppText.tabular),
+                // Camera ahead takes the ODO line (fixed height: the speed does not jump when it appears)
+                SizedBox(
+                  height: 44,
+                  child: Center(
+                    child: radar != null
+                        ? RadarChip(radar: radar)
+                        : Text(
+                            odo == null ? 'ODO —' : 'ODO  ${formatKm(odo)} km',
+                            style: const TextStyle(fontSize: 24, color: Colors.white, fontFeatures: AppText.tabular),
+                          ),
+                  ),
                 ),
               ],
             ),
           ),
         ),
-        if (radar != null) Positioned(right: 0, bottom: 0, child: RadarChip(radar: radar)),
       ],
     );
   }

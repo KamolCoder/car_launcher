@@ -19,8 +19,10 @@ import '../obd/obd_dashboard.dart';
 import '../setup/setup_screen.dart';
 import '../weather/weather.dart';
 import 'eco_bar.dart';
+import 'fuel_column.dart';
 import 'home_cards.dart';
 import 'overspeed_overlay.dart';
+import 'quick_strip.dart';
 import 'sport/sport_home.dart';
 import 'status_bar.dart';
 
@@ -189,12 +191,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     return compact ? _compactHome(gap) : _wideHome(gap);
   }
 
-  /// Full screen: big music | big speed + driving style.
+  /// Full screen: big music | big speed + driving style | narrow fuel gauge.
   Widget _wideHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const StatusBar(),
           SizedBox(height: gap),
+          QuickStrip(gap: gap),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -212,23 +215,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     ],
                   ),
                 ),
+                SizedBox(width: gap),
+                FuelColumn(onTap: () => _openJournal(JournalTabs.fuel)),
               ],
             ),
           ),
         ],
       );
 
-  /// Split screen: music on top, speed + driving style below.
+  /// Split screen: music on top, speed + driving style below; narrow fuel gauge on the right.
   Widget _compactHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const StatusBar(compact: true),
           SizedBox(height: gap),
-          const Expanded(flex: 3, child: MusicPanel(compact: true)),
-          SizedBox(height: gap),
-          const Expanded(flex: 2, child: SpeedCard()),
-          SizedBox(height: gap),
-          const EcoBar(),
+          QuickStrip(compact: true, gap: gap),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Expanded(flex: 3, child: MusicPanel(compact: true)),
+                      SizedBox(height: gap),
+                      const Expanded(flex: 2, child: SpeedCard()),
+                      SizedBox(height: gap),
+                      const EcoBar(),
+                    ],
+                  ),
+                ),
+                SizedBox(width: gap),
+                FuelColumn(compact: true, onTap: () => _openJournal(JournalTabs.fuel)),
+              ],
+            ),
+          ),
         ],
       );
 

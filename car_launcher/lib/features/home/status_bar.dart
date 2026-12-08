@@ -167,9 +167,12 @@ class _StatusIcons extends ConsumerWidget {
           const SizedBox(width: 22),
         ],
         if (coolant != null) ...[
-          Icon(Icons.thermostat_rounded, size: 24, color: coolantColor),
+          Icon(Icons.thermostat_rounded, size: 32, color: coolantColor),
           const SizedBox(width: 2),
-          Text('${coolant.round()}°', style: textStyle.copyWith(color: coolantColor, fontWeight: FontWeight.w600)),
+          Text(
+            '${coolant.round()}°',
+            style: textStyle.copyWith(fontSize: 26, color: coolantColor, fontWeight: FontWeight.w600),
+          ),
           const SizedBox(width: 22),
         ],
         Icon(

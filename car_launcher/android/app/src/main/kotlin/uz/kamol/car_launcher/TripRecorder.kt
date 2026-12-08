@@ -32,6 +32,12 @@ object TripRecorder {
 
     /** App restarted with the ignition on within this time after the last save -> continue that trip. */
     private const val RESUME_WINDOW_MS = 10 * 60_000L
+
+    /**
+     * Ignition off shorter than this (minutes, setting "tripMergeMin") is a stop inside the same trip:
+     * shop, fuel station, mosque. Longer -> the trip ended at the moment the power went off.
+     */
+    private const val DEFAULT_MERGE_MIN = 30
     private const val SPEED_SAMPLE_MS = 10_000L
     private const val MAX_SPEED_SAMPLES = 4_320 // 12 h
     private const val HIGH_RPM = 3500.0
@@ -97,6 +103,8 @@ object TripRecorder {
     private var tripBrakePrev = 0
     private val tripSpeeds = ArrayList<Int>()
     private var lastSpeedSampleTs = 0L
+    private var tripStops = 0
+    private var tripParked = 0.0 // seconds with the ignition off inside the trip
 
     // acceleration
     private enum class Accel { IDLE, ARMED, RUNNING }
@@ -116,6 +124,7 @@ object TripRecorder {
             totalFuel = prefs.getString("total_fuel", null)?.toDoubleOrNull() ?: 0.0
             lastPid31 = prefs.getString("last_pid31", null)?.toDoubleOrNull()
             lastAccel100 = db.accel(100, 1).firstOrNull()?.get("seconds") as Double?
+            migrateVeForTrims()
             // Old versions created a row at ignition ON: drop empty leftovers (keep a trip that may be resumed)
             db.deleteShortTrips(MIN_TRIP_KM, prefs.getLong("open_trip", -1L))
             initialized = true
@@ -163,7 +172,15 @@ object TripRecorder {
         "veAuto" to prefs.getBoolean("ve_auto", true),
         "veLastRatio" to prefs.getFloat("ve_last_ratio", 0f).toDouble().takeIf { it > 0 },
         "veAutoTs" to prefs.getLong("ve_auto_ts", 0L).takeIf { it > 0 },
+        "tripMergeMin" to mergeMinutes,
+        "prayerShow" to prefs.getBoolean("prayer_show", true),
+        "mosqueShow" to prefs.getBoolean("mosque_show", true),
+        "fuelShow" to prefs.getBoolean("fuel_show", true),
+        "fuelLowPct" to prefs.getInt("fuel_low_pct", 20),
     )
+
+    private val mergeMinutes: Int
+        get() = prefs.getInt("trip_merge_min", DEFAULT_MERGE_MIN)
 
     @Synchronized
     fun setSetting(key: String, value: Any?) {
@@ -179,6 +196,11 @@ object TripRecorder {
             "ecoView" -> e.putString("eco_view", value as String)
             "homeTheme" -> e.putString("home_theme", value as String)
             "veAuto" -> e.putBoolean("ve_auto", value as Boolean)
+            "tripMergeMin" -> e.putInt("trip_merge_min", (value as Number).toInt().coerceIn(1, 24 * 60))
+            "prayerShow" -> e.putBoolean("prayer_show", value as Boolean)
+            "mosqueShow" -> e.putBoolean("mosque_show", value as Boolean)
+            "fuelShow" -> e.putBoolean("fuel_show", value as Boolean)
+            "fuelLowPct" -> e.putInt("fuel_low_pct", (value as Number).toInt().coerceIn(5, 50))
         }
         e.apply()
     }
@@ -309,16 +331,25 @@ object TripRecorder {
         tripBrakePrev = 0
         tripSpeeds.clear()
         lastSpeedSampleTs = 0L
+        tripStops = 0
+        tripParked = 0.0
 
-        // The app was restarted while driving (process killed with the ignition on): continue that trip
+        // Continue the open trip: a short stop with the ignition off (paused), or the app was restarted
+        // while driving (process killed with the ignition on). "end" = last save = when the power went off.
         val open = prefs.getLong("open_trip", -1L)
+        val paused = prefs.getBoolean("open_trip_paused", false)
+        prefs.edit().remove("open_trip_paused").apply()
         if (open < 0) return
         val t = db.trip(open)
-        if (t == null || now - (t["end"] as Long) > RESUME_WINDOW_MS) {
+        val window = if (paused) mergeMinutes * 60_000L else max(mergeMinutes * 60_000L, RESUME_WINDOW_MS)
+        val gap = if (t == null) Long.MAX_VALUE else now - (t["end"] as Long)
+        if (t == null || gap > window) {
             prefs.edit().remove("open_trip").apply()
             return
         }
         fun d(k: String) = t[k] as Double?
+        tripStops = (d("stops")?.toInt() ?: 0) + if (paused) 1 else 0
+        tripParked = (d("parked_s") ?: 0.0) + if (paused) gap / 1000.0 else 0.0
         tripId = open
         tripStart = t["start"] as Long
         tripKm = d("km") ?: 0.0
@@ -336,13 +367,21 @@ object TripRecorder {
         (t["speeds"] as String?)?.split(',')?.mapNotNullTo(tripSpeeds) { it.toIntOrNull() }
     }
 
+    /**
+     * Ignition off: the trip is paused, not closed. Its row keeps end = now; the next ignition on
+     * within [mergeMinutes] continues it (startTrip), a later one starts a new trip, so this one
+     * stays ended at the moment the power went off.
+     */
     @Synchronized
     private fun endTrip() {
-        if (!initialized) return
+        // A repeated "off" (already paused) must not drop the open trip
+        if (!initialized || !tripActive) return
         flush(System.currentTimeMillis())
+        val e = prefs.edit()
+        if (tripId >= 0) e.putBoolean("open_trip_paused", true) else e.remove("open_trip")
+        e.apply()
         tripActive = false
         tripId = -1L
-        prefs.edit().remove("open_trip").apply()
         lastSpeedTs = 0L
         accel = Accel.IDLE
     }
@@ -370,6 +409,8 @@ object TripRecorder {
             put("max_coolant", tripMaxCoolant)
             put("score", EcoMonitor.tripScore(tripKm, tripMoving + tripIdle, tripLiters, harshAccel, harshBrake, tripHighRpm))
             put("speeds", tripSpeeds.joinToString(","))
+            put("stops", tripStops)
+            put("parked_s", tripParked)
         }
         if (tripId < 0) {
             tripId = db.insertTrip(v)
@@ -660,6 +701,34 @@ object TripRecorder {
             .apply()
     }
 
+    /**
+     * One-time, when the fuel formula started to include fuel trims: a VE that was already calibrated
+     * against real refuels has the average trim baked in, so it is divided by it to avoid counting it twice:
+     *   VE_new = VE / (1 + mean warm-idle LTFT / 100) over the last 60 days of health records.
+     * Default VE (never calibrated) or no LTFT history -> unchanged.
+     */
+    private fun migrateVeForTrims() {
+        if (prefs.getBoolean("ve_trim_migrated", false)) return
+        val e = prefs.edit().putBoolean("ve_trim_migrated", true)
+        val calibrated = prefs.getLong("ve_auto_ts", 0L) > 0 || prefs.contains("ve")
+        if (calibrated) {
+            try {
+                val from = day(System.currentTimeMillis() - 60 * 86_400_000L)
+                val ltft = db.health(from).mapNotNull { it["ltft"] as Double? }
+                if (ltft.isNotEmpty()) {
+                    val factor = 1 + ltft.average().coerceIn(-MAX_LTFT_MIGRATE, MAX_LTFT_MIGRATE) / 100
+                    val old = prefs.getFloat("ve", 0.80f)
+                    e.putFloat("ve", (old / factor).toFloat().coerceIn(0.4f, 1.2f))
+                }
+            } catch (ex: Exception) {
+                android.util.Log.w("TripRecorder", "VE migration failed", ex)
+            }
+        }
+        e.apply()
+    }
+
+    private const val MAX_LTFT_MIGRATE = 30.0
+
     // ---------------------------------------------------------------- oil top-ups
 
     /** Normal oil consumption per the owner's manual: up to 0.6 L per 1000 km. */
@@ -717,10 +786,22 @@ object TripRecorder {
         return db.daily(day(from))
     }
 
+    /** Newest first; "state" = "active" (driving now), "paused" (ignition off, may still continue) or null. */
     @Synchronized
     fun tripList(limit: Int): List<Map<String, Any?>> {
-        flush(System.currentTimeMillis())
-        return db.trips(limit)
+        val now = System.currentTimeMillis()
+        flush(now)
+        val open = prefs.getLong("open_trip", -1L)
+        val window = mergeMinutes * 60_000L
+        return db.trips(limit).map { t ->
+            if (t["id"] != open) return@map t
+            val state = when {
+                tripActive -> "active"
+                prefs.getBoolean("open_trip_paused", false) && now - (t["end"] as Long) <= window -> "paused"
+                else -> null
+            }
+            HashMap(t).apply { put("state", state) }
+        }
     }
 
     @Synchronized
@@ -748,10 +829,15 @@ object CarSpec {
     private const val AIR_MOLAR_MASS = 28.97 // g/mol
     private const val GAS_CONSTANT = 8.314 // J/(mol·K)
 
+    /** Fuel trims beyond this are treated as garbage / an extreme fault and clamped. */
+    private const val MAX_TRIM_PCT = 35.0
+
     /**
-     * Fuel rate, L/h = MAF · 3600 / (AFR · density).
+     * Fuel rate, L/h = MAF · 3600 / (AFR · density) · trim.
      * MAF sensor if present, else speed-density from MAP:
      *   IMAP = RPM · MAP(kPa) / IAT(K);  MAF(g/s) = IMAP / 120 · VE · Vd(L) · M_air / R
+     * trim = 1 + (STFT + LTFT) / 100: the ECU injects that much more (or less) fuel than the
+     * stoichiometric amount for the measured air, e.g. LTFT +20 % -> 20 % more fuel.
      */
     fun fuelRate(v: Map<String, Double>, ve: Double): Double? {
         val rpm = v["rpm"] ?: return null
@@ -762,6 +848,11 @@ object CarSpec {
             val imap = rpm * map / (iat + 273.15)
             imap / 120 * ve * DISPLACEMENT_L * AIR_MOLAR_MASS / GAS_CONSTANT
         }
-        return maf * 3600 / (AFR * FUEL_DENSITY)
+        return maf * 3600 / (AFR * FUEL_DENSITY) * trimFactor(v)
+    }
+
+    fun trimFactor(v: Map<String, Double>): Double {
+        val trim = (v["stft"] ?: 0.0) + (v["ltft"] ?: 0.0)
+        return 1 + trim.coerceIn(-MAX_TRIM_PCT, MAX_TRIM_PCT) / 100
     }
 }

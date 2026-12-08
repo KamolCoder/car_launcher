@@ -32,7 +32,8 @@ class _TripDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final total = t.end.difference(t.start).inSeconds.toDouble();
+    // Without the stops (ignition off) inside the trip
+    final total = t.drivingSeconds;
     final moving = t.movingSeconds;
     final avgBase = moving != null && moving > 60 ? moving : total;
     final avg = avgBase > 0 ? t.km / (avgBase / 3600) : null;
@@ -46,6 +47,8 @@ class _TripDetails extends StatelessWidget {
           caption: t.odoStart != null && t.odoEnd != null ? '${formatKm(t.odoStart!)} – ${formatKm(t.odoEnd!)}' : null),
       _Tile('Время', _hm(total),
           caption: moving != null ? 'в движении ${_hm(moving)}' : 'мотор ${_hm(t.seconds)}'),
+      if (t.stops > 0)
+        _Tile('Стоянки', '${t.stops}', caption: 'всего ${_hm(t.parkedSeconds)}, зажигание выкл.'),
       if (t.idleSeconds != null)
         _Tile('Холостой ход', _hm(t.idleSeconds!),
             caption: total > 0 ? '${(t.idleSeconds! / total * 100).round()} % времени' : null),

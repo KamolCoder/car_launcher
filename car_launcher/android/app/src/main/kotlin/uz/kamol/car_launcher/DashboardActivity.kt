@@ -15,6 +15,7 @@ class DashboardActivity : BaseCarActivity() {
 
     companion object {
         private const val EXTRA_ADJACENT_PACKAGE = "adjacent_package"
+        private const val EXTRA_ADJACENT_INTENT = "adjacent_intent"
 
         /** Delay so this activity is resumed full-screen before the adjacent launch. */
         private const val ADJACENT_DELAY_MS = 400L
@@ -32,30 +33,50 @@ class DashboardActivity : BaseCarActivity() {
                 .putExtra(EXTRA_ADJACENT_PACKAGE, adjacentPackage)
             context.startActivity(intent)
         }
+
+        /** Same, but the adjacent side opens [adjacent] (e.g. a Navigator route). */
+        fun start(context: Context, adjacent: Intent) {
+            val intent = Intent(context, DashboardActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(EXTRA_ADJACENT_INTENT, adjacent)
+            context.startActivity(intent)
+        }
     }
 
     override val isDashboard = true
 
     private val handler = Handler(Looper.getMainLooper())
     private var pendingPackage: String? = null
+    private var pendingIntent: Intent? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         current = WeakReference(this)
-        pendingPackage = intent?.getStringExtra(EXTRA_ADJACENT_PACKAGE)
+        readPending(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingPackage = intent.getStringExtra(EXTRA_ADJACENT_PACKAGE)
+        readPending(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readPending(intent: Intent?) {
+        pendingPackage = intent?.getStringExtra(EXTRA_ADJACENT_PACKAGE)
+        pendingIntent = intent?.getParcelableExtra(EXTRA_ADJACENT_INTENT)
     }
 
     override fun onResume() {
         super.onResume()
-        val pkg = pendingPackage ?: return
+        val pkg = pendingPackage
+        val adjacent = pendingIntent
         pendingPackage = null
-        handler.postDelayed({ SystemActions.launchAdjacent(this, pkg) }, ADJACENT_DELAY_MS)
+        pendingIntent = null
+        when {
+            adjacent != null -> handler.postDelayed({ SystemActions.launchAdjacent(this, adjacent) }, ADJACENT_DELAY_MS)
+            pkg != null -> handler.postDelayed({ SystemActions.launchAdjacent(this, pkg) }, ADJACENT_DELAY_MS)
+        }
     }
 
     override fun onDestroy() {

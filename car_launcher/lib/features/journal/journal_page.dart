@@ -361,13 +361,17 @@ class _TripsTab extends StatelessWidget {
       builder: (context, data, _) {
         final (all, fuel, settings) = data;
         final trips = [for (final t in all) if (t.km >= 0.1) t];
-        if (trips.isEmpty) return const _Empty('Поездок пока нет. Поездка = от включения до выключения зажигания.');
+        if (trips.isEmpty) {
+          return _Empty('Поездок пока нет. Поездка — от включения зажигания до стоянки дольше ${settings.tripMergeMin} мин.');
+        }
         return ListView.separated(
           itemCount: trips.length,
           separatorBuilder: (_, __) => const SizedBox(height: 10),
           itemBuilder: (context, i) {
             final t = trips[i];
-            final hours = t.end.difference(t.start).inSeconds / 3600;
+            // Average over the time in motion (stops with the ignition off and idling excluded when known)
+            final moving = t.movingSeconds;
+            final hours = (moving != null && moving > 60 ? moving : t.drivingSeconds) / 3600;
             final avg = hours > 0 ? t.km / hours : 0.0;
             final per100 = t.km > 1 ? t.liters * 100 / t.km : null;
             final price = priceAt(t.start, fuel, settings.fuelPrice);
@@ -386,14 +390,24 @@ class _TripsTab extends StatelessWidget {
                       children: [
                         Text(_date(t.start), style: const TextStyle(fontSize: 20, color: AppColors.textPrimary)),
                         Text(
-                          '${_time(t.start)} – ${_time(t.end)}',
+                          t.state == 'active'
+                              ? '${_time(t.start)} – сейчас'
+                              : '${_time(t.start)} – ${_time(t.end)}',
                           style: const TextStyle(fontSize: 15, color: AppColors.textSecondary, fontFeatures: _tabular),
                         ),
+                        if (t.state == 'paused')
+                          const Text('стоянка, продолжится',
+                              style: TextStyle(fontSize: 13, color: AppColors.accent))
+                        else if (t.stops > 0)
+                          Text(
+                            'стоянок ${t.stops} · ${_duration(t.parkedSeconds)}',
+                            style: const TextStyle(fontSize: 13, color: AppColors.textTertiary),
+                          ),
                       ],
                     ),
                   ),
                   _Stat(value: t.km.toStringAsFixed(1), unit: 'км'),
-                  _Stat(value: _duration(t.end.difference(t.start).inSeconds.toDouble()), unit: ''),
+                  _Stat(value: _duration(t.drivingSeconds), unit: ''),
                   _Stat(value: avg.toStringAsFixed(0), unit: 'км/ч ср.'),
                   _Stat(value: t.maxSpeed.toStringAsFixed(0), unit: 'км/ч макс'),
                   _Stat(value: per100 == null ? '—' : per100.toStringAsFixed(1), unit: 'л/100км'),

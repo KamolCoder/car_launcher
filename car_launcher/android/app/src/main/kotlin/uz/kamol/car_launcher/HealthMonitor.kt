@@ -11,7 +11,10 @@ import org.json.JSONObject
  *               Over the last [WINDOW_MS] of warm idle: mean rpm, rpm standard deviation, MAP, STFT, LTFT.
  *  O2 sensor  = transitions across 0.45 V (hysteresis 0.30 / 0.60 V) in closed loop, per 10 s; min/max voltage.
  *  Warm-up    = minutes from a cold start (< 40 °C) to 80 °C.
- *  Charging   = mean voltage with rpm > 600; resting = last voltage with the engine stopped.
+ *  Charging   = mean voltage with rpm > 600.
+ *  Resting    = engine stopped (rpm < 100), last [REST_WINDOW_MS]: median of the samples within
+ *               [REST_BAND_V] of the window maximum. The starter dip (rpm still 0 while it cranks) is far
+ *               below the maximum and drops out; frozen once the engine runs.
  *  Cranking   = lowest voltage in the [CRANK_WINDOW_MS] before rpm first exceeds 400 (ObdManager polls ATRV
  *               several times a second while the engine is stopped). Kept with the coolant temperature.
  *  Baseline   = "remember as normal": the next [BASELINE_SAMPLES] warm-idle minutes give mean and
@@ -27,6 +30,8 @@ object HealthMonitor {
     private const val MIN_WINDOW_MS = 30_000L
     private const val SAVE_EVERY_MS = 60_000L
     private const val CRANK_WINDOW_MS = 5_000L
+    private const val REST_WINDOW_MS = 30_000L
+    private const val REST_BAND_V = 0.4
     const val BASELINE_SAMPLES = 10
     private val BASELINE_KEYS = listOf("rpm", "rpmSd", "map", "stft", "ltft", "load", "timing")
 
@@ -107,6 +112,7 @@ object HealthMonitor {
     private var warmupMin: Double? = null
     private var maxCoolant: Double? = null
     private val charging = ArrayDeque<Sample>()
+    private val resting = ArrayDeque<Sample>()
     private var restingVoltage: Double? = null
 
     @Synchronized
@@ -163,9 +169,13 @@ object HealthMonitor {
                 charging.addLast(Sample(now, volt))
                 prune(charging, now - 30_000)
             } else if (rpm != null && rpm < 100) {
-                restingVoltage = volt
+                resting.addLast(Sample(now, volt))
+                prune(resting, now - REST_WINDOW_MS)
+                // A few samples first: an adapter that connects mid-cranking must not report the dip
+                if (resting.size >= 3) restingVoltage = restingOf(resting)
             }
         }
+        if (running) resting.clear()
 
         // --- O2 switching, closed loop only (PID 03 = 2)
         val closedLoop = v["fuelSys"]?.toInt() == 2 && running
@@ -282,6 +292,14 @@ object HealthMonitor {
 
     private fun prune(q: ArrayDeque<Sample>, before: Long) {
         while (q.isNotEmpty() && q.first().ts < before) q.removeFirst()
+    }
+
+    /** Median of the samples within [REST_BAND_V] of the maximum (cranking dip excluded). */
+    private fun restingOf(q: ArrayDeque<Sample>): Double? {
+        if (q.isEmpty()) return null
+        val top = q.maxOf { it.v }
+        val xs = q.map { it.v }.filter { it >= top - REST_BAND_V }.sorted()
+        return if (xs.size % 2 == 1) xs[xs.size / 2] else (xs[xs.size / 2 - 1] + xs[xs.size / 2]) / 2
     }
 
     private fun chargingVoltage(): Double? = if (charging.size < 3) null else charging.sumOf { it.v } / charging.size
