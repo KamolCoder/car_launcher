@@ -8,31 +8,57 @@ import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../weather/weather.dart';
 import '../weather/weather_icon.dart';
+import 'quick_strip.dart';
 
 /// Top bar: big thin clock + date on the left; weather, tablet battery, ignition and OBD on the right.
+/// With [quickStrip] the home chips (prayer, mosque, low fuel) sit between them, so they need no row
+/// of their own; in split screen the date then gives way to the chips.
 class StatusBar extends StatelessWidget {
-  const StatusBar({super.key, this.compact = false});
+  const StatusBar({super.key, this.compact = false, this.quickStrip = false});
 
   final bool compact;
+  final bool quickStrip;
 
   @override
   Widget build(BuildContext context) {
+    if (!quickStrip) {
+      return SizedBox(
+        height: compact ? 60 : 76,
+        child: Row(
+          children: [
+            Expanded(child: ClockWidget(compact: compact)),
+            const _StatusIcons(),
+          ],
+        ),
+      );
+    }
+    final gap = compact ? 12.0 : 20.0;
     return SizedBox(
       height: compact ? 60 : 76,
-      child: Row(
-        children: [
-          Expanded(child: ClockWidget(compact: compact)),
-          const _StatusIcons(),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            // The clock keeps its natural width, but scales down rather than leave the chips no room
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth * (compact ? 0.3 : 0.4)),
+              child: ClockWidget(compact: compact, showDate: !compact),
+            ),
+            SizedBox(width: gap),
+            Expanded(child: QuickStrip(compact: compact)),
+            SizedBox(width: gap),
+            const _StatusIcons(),
+          ],
+        ),
       ),
     );
   }
 }
 
 class ClockWidget extends StatefulWidget {
-  const ClockWidget({super.key, this.compact = false});
+  const ClockWidget({super.key, this.compact = false, this.showDate = true});
 
   final bool compact;
+  final bool showDate;
 
   @override
   State<ClockWidget> createState() => _ClockWidgetState();
@@ -86,11 +112,13 @@ class _ClockWidgetState extends State<ClockWidget> {
             '${_two(_now.hour)}:${_two(_now.minute)}',
             style: AppText.display.copyWith(fontSize: compact ? 56 : 72),
           ),
-          SizedBox(width: compact ? 14 : 20),
-          Text(
-            '${_weekdays[_now.weekday - 1]}, ${_now.day} ${_months[_now.month - 1]}'.toUpperCase(),
-            style: AppText.label.copyWith(fontSize: compact ? 15 : 17),
-          ),
+          if (widget.showDate) ...[
+            SizedBox(width: compact ? 14 : 20),
+            Text(
+              '${_weekdays[_now.weekday - 1]}, ${_now.day} ${_months[_now.month - 1]}'.toUpperCase(),
+              style: AppText.label.copyWith(fontSize: compact ? 15 : 17),
+            ),
+          ],
         ],
       ),
     );

@@ -22,7 +22,6 @@ import 'eco_bar.dart';
 import 'fuel_column.dart';
 import 'home_cards.dart';
 import 'overspeed_overlay.dart';
-import 'quick_strip.dart';
 import 'sport/sport_home.dart';
 import 'status_bar.dart';
 
@@ -195,9 +194,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Widget _wideHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const StatusBar(),
+          const StatusBar(quickStrip: true),
           SizedBox(height: gap),
-          QuickStrip(gap: gap),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -227,9 +225,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Widget _compactHome(double gap) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const StatusBar(compact: true),
+          const StatusBar(compact: true, quickStrip: true),
           SizedBox(height: gap),
-          QuickStrip(compact: true, gap: gap),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,

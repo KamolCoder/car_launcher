@@ -13,7 +13,6 @@ import '../../obd/gear.dart';
 import '../../weather/weather.dart';
 import '../eco_bar.dart';
 import '../home_cards.dart';
-import '../quick_strip.dart';
 import '../status_bar.dart';
 import 'sport_gauge.dart';
 
@@ -31,9 +30,8 @@ class SportHome extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        StatusBar(compact: compact),
+        StatusBar(compact: compact, quickStrip: true),
         SizedBox(height: gap),
-        QuickStrip(compact: compact, gap: gap),
         Expanded(
           child: compact
               ? Column(
