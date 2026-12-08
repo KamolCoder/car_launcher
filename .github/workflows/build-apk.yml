@@ -24,7 +24,7 @@ jobs:
         run: |
           flutter create --org uz.kamol --project-name car_launcher --platforms android app
           cd app
-          flutter pub add flutter_riverpod geolocator
+          flutter pub add flutter_riverpod geolocator qr_flutter
 
       - name: Overlay sources
         run: |
@@ -37,6 +37,10 @@ jobs:
              app/android/app/src/main/kotlin/uz/kamol/car_launcher/
           mkdir -p app/android/app/src/main/res/xml
           cp "$SRC"/android/app/src/main/res/xml/*.xml app/android/app/src/main/res/xml/
+          # Incar launcher icon: replaces Flutter's mipmaps, adds adaptive + round icons
+          cp -r "$SRC"/android/app/src/main/res/mipmap-* app/android/app/src/main/res/
+          mkdir -p app/android/app/src/main/res/values
+          cp "$SRC"/android/app/src/main/res/values/*.xml app/android/app/src/main/res/values/
           cp -r "$SRC/assets" app/assets
           sed -i 's/^  uses-material-design: true/  uses-material-design: true\n  assets:\n    - assets\/car\/\n    - assets\/radars\//' app/pubspec.yaml
           grep -q "    - assets/car/" app/pubspec.yaml
@@ -104,5 +108,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: car_launcher-apk
+          name: incar-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
