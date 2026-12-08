@@ -630,6 +630,12 @@ class CarSettings {
   /// Fuel level (% of the tank) below which the nearest fuel station button appears.
   int get fuelLowPct => (m['fuelLowPct'] as num?)?.toInt() ?? 20;
   int get activeLimit => limitMode == 'highway' ? limitHighway : limitCity;
+
+  /// Telegram bridge (server/telegram): device token issued by the Worker, null = never paired.
+  String? get tgToken => m['tgToken'] as String?;
+
+  /// Linked Telegram chat ("@user"), null = not linked.
+  String? get tgName => m['tgName'] as String?;
 }
 
 /// Logbook calls (TripRecorder.kt via car_launcher/log).
@@ -649,7 +655,7 @@ class LogApi {
   static Future<CarSettings> settings() async =>
       CarSettings(await _ch.invokeMapMethod<Object?, Object?>('settings') ?? const {});
 
-  static Future<void> setSetting(String key, Object value) =>
+  static Future<void> setSetting(String key, Object? value) =>
       _ch.invokeMethod('setSetting', {'key': key, 'value': value});
 
   static Future<OilTopUps> oilTopUps() async =>

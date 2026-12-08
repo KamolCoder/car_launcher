@@ -52,7 +52,8 @@
     <application
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:label="Car Launcher">
+        android:label="Incar"
+        android:roundIcon="@mipmap/ic_launcher_round">
 
         <activity
             android:name=".MainActivity"
@@ -112,7 +113,7 @@
         <service
             android:name=".MediaListenerService"
             android:exported="true"
-            android:label="Car Launcher: управление музыкой"
+            android:label="Incar: управление музыкой"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -145,7 +146,7 @@
         <receiver
             android:name=".CarDeviceAdmin"
             android:exported="true"
-            android:label="Car Launcher: выключение экрана"
+            android:label="Incar: выключение экрана"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data
                 android:name="android.app.device_admin"

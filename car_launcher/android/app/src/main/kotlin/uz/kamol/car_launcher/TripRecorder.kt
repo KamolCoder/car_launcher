@@ -177,6 +177,8 @@ object TripRecorder {
         "mosqueShow" to prefs.getBoolean("mosque_show", true),
         "fuelShow" to prefs.getBoolean("fuel_show", true),
         "fuelLowPct" to prefs.getInt("fuel_low_pct", 20),
+        "tgToken" to prefs.getString("tg_token", null),
+        "tgName" to prefs.getString("tg_name", null),
     )
 
     private val mergeMinutes: Int
@@ -201,6 +203,9 @@ object TripRecorder {
             "mosqueShow" -> e.putBoolean("mosque_show", value as Boolean)
             "fuelShow" -> e.putBoolean("fuel_show", value as Boolean)
             "fuelLowPct" -> e.putInt("fuel_low_pct", (value as Number).toInt().coerceIn(5, 50))
+            // Telegram bridge: device token from the Worker and the linked chat name; null removes.
+            "tgToken" -> if (value == null) e.remove("tg_token") else e.putString("tg_token", value as String)
+            "tgName" -> if (value == null) e.remove("tg_name") else e.putString("tg_name", value as String)
         }
         e.apply()
     }

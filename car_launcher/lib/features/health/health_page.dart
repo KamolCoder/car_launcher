@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../core/widgets/arc_gauge.dart';
 import '../../core/widgets/panel.dart';
 import '../../core/widgets/two_columns.dart';
+import '../telegram/telegram_connect.dart';
 import 'dtc_codes.dart';
 import 'health_rules.dart';
 
@@ -45,7 +46,7 @@ class _HealthPageState extends ConsumerState<HealthPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _IndexStrip(report: report, health: obd.health, dtc: obd.dtc, onDtcTap: () => setState(() => _tab = 2)),
+            _IndexStrip(obd: obd, report: report, health: obd.health, dtc: obd.dtc, onDtcTap: () => setState(() => _tab = 2)),
             const SizedBox(height: 12),
             Expanded(
               child: Panel(
@@ -87,8 +88,15 @@ class _HealthPageState extends ConsumerState<HealthPage> {
 
 /// Thin strip: small index ring · grade and note · trouble-code chip (opens the "Ошибки" tab).
 class _IndexStrip extends StatelessWidget {
-  const _IndexStrip({required this.report, required this.health, required this.dtc, required this.onDtcTap});
+  const _IndexStrip({
+    required this.obd,
+    required this.report,
+    required this.health,
+    required this.dtc,
+    required this.onDtcTap,
+  });
 
+  final ObdState obd;
   final HealthReport report;
   final HealthData health;
   final DtcState dtc;
@@ -153,6 +161,8 @@ class _IndexStrip extends StatelessWidget {
               const SizedBox(width: 12),
               _DtcChip(dtc: dtc, onTap: onDtcTap),
             ],
+            const SizedBox(width: 12),
+            TelegramSendButton(obd: obd, report: report),
           ],
         ),
       ),
@@ -521,34 +531,9 @@ class _FreezeFrame extends StatelessWidget {
 
   final DtcState dtc;
 
-  static String _fuelSys(double v) => switch (v.toInt()) {
-        1 => 'прогрев',
-        2 => 'замкнутый',
-        4 => 'разгон/торм.',
-        8 => 'отказ',
-        16 => 'сбой датчика',
-        _ => '${v.toInt()}',
-      };
-
   @override
   Widget build(BuildContext context) {
-    final f = dtc.freeze;
-    String? n(String key, String unit, [int digits = 0]) =>
-        f[key] == null ? null : '${f[key]!.toStringAsFixed(digits)}$unit';
-    String? signed(String key) => f[key] == null ? null : '${f[key]! > 0 ? '+' : ''}${f[key]!.toStringAsFixed(1)} %';
-    final rows = <(String, String?)>[
-      ('Обороты', n('rpm', ' об/мин')),
-      ('Скорость', n('speed', ' км/ч')),
-      ('ОЖ', n('coolant', ' °C')),
-      ('Нагрузка', n('load', ' %')),
-      ('MAP', n('map', ' кПа')),
-      ('Дроссель', n('throttle', ' %')),
-      ('Воздух', n('iat', ' °C')),
-      ('Угол зажигания', n('timing', '°', 1)),
-      ('STFT', signed('stft')),
-      ('LTFT', signed('ltft')),
-      ('Контур', f['fuelSys'] == null ? null : _fuelSys(f['fuelSys']!)),
-    ].where((r) => r.$2 != null).toList();
+    final rows = freezeFrameRows(dtc.freeze);
 
     return Container(
       margin: const EdgeInsets.only(top: 10, right: 8),
@@ -577,7 +562,7 @@ class _FreezeFrame extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(child: Text(label, style: const TextStyle(fontSize: 15, color: AppColors.textSecondary))),
-                  Text(value!, style: const TextStyle(fontSize: 15, color: AppColors.textPrimary, fontFeatures: AppText.tabular)),
+                  Text(value, style: const TextStyle(fontSize: 15, color: AppColors.textPrimary, fontFeatures: AppText.tabular)),
                 ],
               ),
             ),

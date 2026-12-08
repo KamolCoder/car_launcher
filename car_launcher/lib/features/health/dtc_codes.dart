@@ -175,3 +175,34 @@ String dtcGroup(String code) {
   };
   return '$system: $group$maker';
 }
+
+String _fuelSys(double v) => switch (v.toInt()) {
+      1 => 'прогрев',
+      2 => 'замкнутый',
+      4 => 'разгон/торм.',
+      8 => 'отказ',
+      16 => 'сбой датчика',
+      _ => '${v.toInt()}',
+    };
+
+/// Freeze frame (mode 02) as (label, value) rows; keys that the ECU did not report are skipped.
+/// Shared by the "Ошибки" tab and the Telegram report.
+List<(String, String)> freezeFrameRows(Map<String, double> f) {
+  String? n(String key, String unit, [int digits = 0]) =>
+      f[key] == null ? null : '${f[key]!.toStringAsFixed(digits)}$unit';
+  String? signed(String key) => f[key] == null ? null : '${f[key]! > 0 ? '+' : ''}${f[key]!.toStringAsFixed(1)} %';
+  final rows = <(String, String?)>[
+    ('Обороты', n('rpm', ' об/мин')),
+    ('Скорость', n('speed', ' км/ч')),
+    ('ОЖ', n('coolant', ' °C')),
+    ('Нагрузка', n('load', ' %')),
+    ('MAP', n('map', ' кПа')),
+    ('Дроссель', n('throttle', ' %')),
+    ('Воздух', n('iat', ' °C')),
+    ('Угол зажигания', n('timing', '°', 1)),
+    ('STFT', signed('stft')),
+    ('LTFT', signed('ltft')),
+    ('Контур', f['fuelSys'] == null ? null : _fuelSys(f['fuelSys']!)),
+  ];
+  return [for (final (label, value) in rows) if (value != null) (label, value)];
+}

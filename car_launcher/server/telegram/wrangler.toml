@@ -1,0 +1,16 @@
+name = "incar-bot"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Bot username without "@", used for the t.me/<bot>?start=<code> pairing link.
+BOT_USERNAME = "IncarBot"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "incar"
+database_id = "REPLACE_WITH_D1_ID"
+
+# Secrets (wrangler secret put ...):
+#   BOT_TOKEN       — token from @BotFather
+#   WEBHOOK_SECRET  — any random string, checked on every Telegram update

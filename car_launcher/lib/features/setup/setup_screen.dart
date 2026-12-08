@@ -12,6 +12,8 @@ import '../../core/widgets/panel.dart';
 import '../../core/widgets/two_columns.dart';
 import '../obd/obd_screen.dart';
 import '../dock/dock_settings_screen.dart';
+import '../telegram/telegram_api.dart';
+import '../telegram/telegram_connect.dart';
 import 'car_settings_screen.dart';
 
 class SetupScreen extends ConsumerStatefulWidget {
@@ -104,7 +106,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
             _Permission('Поверх других приложений', 'Автозапуск лаунчера и музыки при включении зажигания', s.overlay,
                 NativeBridge.openOverlaySettings),
             _Permission('Геолокация', 'Скорость по GPS', s.location, _fixLocation),
-            _Permission('Лаунчер по умолчанию', 'Кнопка «Домой» и загрузка планшета открывают Car Launcher',
+            _Permission('Лаунчер по умолчанию', 'Кнопка «Домой» и загрузка планшета открывают Incar',
                 s.defaultLauncher, NativeBridge.openHomeSettings),
             _Permission('Батарея: без ограничений',
                 'Иначе Samsung может выгрузить фоновый сервис. Батарея → «Не ограничено»', s.battery,
@@ -155,6 +157,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                   if (granted.isNotEmpty) _GrantedTile(granted),
                   const _VoiceTile(),
                   const _RadarTile(),
+                  const _TelegramTile(),
                   const _AndroidHints(),
                 ];
                 return ListView(
@@ -806,6 +809,90 @@ class _RadarTileState extends State<_RadarTile> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Telegram bridge: QR pairing with the shared Incar bot, linked chat, unlink.
+class _TelegramTile extends StatefulWidget {
+  const _TelegramTile();
+
+  @override
+  State<_TelegramTile> createState() => _TelegramTileState();
+}
+
+class _TelegramTileState extends State<_TelegramTile> {
+  String? _name;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh(server: true);
+  }
+
+  Future<void> _refresh({bool server = false}) async {
+    final name = (await LogApi.settings()).tgName;
+    if (!mounted) return;
+    setState(() {
+      _name = name;
+      _loaded = true;
+    });
+    if (!server || name == null) return;
+    try {
+      final s = await TelegramApi.status();
+      if (mounted) setState(() => _name = s.linked ? (s.name ?? 'Telegram') : null);
+    } on TelegramException {
+      // Offline: keep the stored name.
+    }
+  }
+
+  Future<void> _connect() async {
+    await showTelegramConnect(context);
+    await _refresh();
+  }
+
+  Future<void> _unlink() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Отключить Telegram?'),
+        content: Text('Отчёты перестанут приходить в ${_name ?? 'чат'}.', style: const TextStyle(fontSize: 18)),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Отмена')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Отключить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await TelegramApi.unlink();
+    await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final linked = _name != null;
+    return _SettingsTile(
+      icon: Icon(Icons.send_rounded, color: linked ? AppColors.ok : AppColors.accent, size: 26),
+      title: 'Telegram',
+      subtitle: !_loaded
+          ? 'Отчёты диагностики в Telegram'
+          : linked
+              ? 'Подключено: $_name · отчёт — кнопка ✈ на странице «Состояние»'
+              : 'Отчёты диагностики в Telegram. Telegram на планшете не нужен — QR-код сканируется телефоном',
+      trailing: !_loaded
+          ? null
+          : linked
+              ? OutlinedButton(
+                  onPressed: _unlink,
+                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.error, minimumSize: const Size(0, 40)),
+                  child: const Text('Отключить', style: TextStyle(fontSize: 16)),
+                )
+              : _TileButton('Подключить', _connect),
     );
   }
 }
