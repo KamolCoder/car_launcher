@@ -113,7 +113,7 @@ class _MusicContent extends StatelessWidget {
               const SizedBox(height: 16),
             ],
             // Swipe zone: art + track info (not the slider, to avoid gesture conflicts)
-            Expanded(child: _SwipeTrack(child: swipeContent)),
+            Expanded(child: SwipeTrack(child: swipeContent)),
             const SizedBox(height: 12),
             ProgressBar(state: state),
             const SizedBox(height: 4),
@@ -147,16 +147,16 @@ class _MusicContent extends StatelessWidget {
 
 /// Swipe left = next track, right = previous. The content follows the finger, flies out and comes back
 /// from the other side. Also keeps the launcher PageView from turning pages over the music.
-class _SwipeTrack extends StatefulWidget {
-  const _SwipeTrack({required this.child});
+class SwipeTrack extends StatefulWidget {
+  const SwipeTrack({required this.child});
 
   final Widget child;
 
   @override
-  State<_SwipeTrack> createState() => _SwipeTrackState();
+  State<SwipeTrack> createState() => SwipeTrackState();
 }
 
-class _SwipeTrackState extends State<_SwipeTrack> with SingleTickerProviderStateMixin {
+class SwipeTrackState extends State<SwipeTrack> with SingleTickerProviderStateMixin {
   static const _distance = 90.0;
   static const _velocity = 500.0;
 
@@ -232,7 +232,7 @@ class _SwipeTrackState extends State<_SwipeTrack> with SingleTickerProviderState
                     opacity: (progress * 3).clamp(0.0, 1.0),
                     child: Icon(
                       _dx < 0 ? Icons.skip_next_rounded : Icons.skip_previous_rounded,
-                      size: 72,
+                      size: box.maxHeight.clamp(24.0, 72.0),
                       color: AppColors.accent,
                     ),
                   ),

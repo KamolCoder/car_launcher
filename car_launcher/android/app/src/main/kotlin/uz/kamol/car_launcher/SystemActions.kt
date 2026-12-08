@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
@@ -32,6 +34,27 @@ object SystemActions {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return safeStart(context, intent)
+    }
+
+    /**
+     * Opens an app on a voice command once the voice prompt has finished. Started from the application
+     * context (allowed in background thanks to "Display over other apps" + the foreground CarModeService),
+     * and started again if the launcher still ended up on top (Samsung returns to home when a task closes).
+     */
+    fun launchFromVoice(context: Context, packageName: String) {
+        val app = context.applicationContext
+        val handler = Handler(Looper.getMainLooper())
+        handler.postDelayed({
+            val intent = app.packageManager.getLaunchIntentForPackage(packageName) ?: return@postDelayed
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            safeStart(app, intent)
+        }, 150)
+        handler.postDelayed({
+            if (AppVisibility.launcherVisible) {
+                Log.i(TAG, "Launcher came back over $packageName, starting it again")
+                launchApp(app, packageName)
+            }
+        }, 1300)
     }
 
     /**

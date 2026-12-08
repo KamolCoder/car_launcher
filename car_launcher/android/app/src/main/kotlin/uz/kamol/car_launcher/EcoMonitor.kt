@@ -41,6 +41,12 @@ object EcoMonitor {
     private var result: Map<String, Any?>? = null
     private var lastCalc = 0L
 
+    /** Harsh events since app start; TripRecorder takes the difference over a trip. */
+    @Volatile var totalAccel = 0
+        private set
+    @Volatile var totalBrake = 0
+        private set
+
     @Synchronized
     fun onSample(v: Map<String, Double>, speedTs: Long?) {
         if (speedTs == null) return
@@ -68,6 +74,9 @@ object EcoMonitor {
                 brakeArmed = true
             }
         }
+
+        totalAccel += accel
+        totalBrake += brake
 
         val dt = if (lastTs == 0L) 0.0 else (speedTs - lastTs) / 1000.0
         if (dt in 0.0..5.0) {
@@ -97,10 +106,7 @@ object EcoMonitor {
         val avgSpeed = km / (sec / 3600)
         val l100 = liters / km * 100
         val expected = expected(avgSpeed)
-        val r = l100 / expected
-        val eco = ((1.5 - r) / 0.5 * 100).coerceIn(0.0, 100.0)
-        val smooth = (100 - 8 * accel * 10 / km - 8 * brake * 10 / km - 100 * highShare).coerceIn(0.0, 100.0)
-        val score = 0.6 * eco + 0.4 * smooth
+        val (eco, smooth, score) = parts(km, sec, liters, accel, brake, highShare * sec)
         return mapOf(
             "score" to score,
             "eco" to eco,
@@ -115,6 +121,18 @@ object EcoMonitor {
             "highRpmPct" to highShare * 100,
         )
     }
+
+    /** (eco, smooth, score) by the formulas in the class comment. */
+    private fun parts(km: Double, sec: Double, liters: Double, accel: Int, brake: Int, highRpmSec: Double): Triple<Double, Double, Double> {
+        val r = liters / km * 100 / expected(km / (sec / 3600))
+        val eco = ((1.5 - r) / 0.5 * 100).coerceIn(0.0, 100.0)
+        val smooth = (100 - 8 * accel * 10 / km - 8 * brake * 10 / km - 100 * highRpmSec / sec).coerceIn(0.0, 100.0)
+        return Triple(eco, smooth, 0.6 * eco + 0.4 * smooth)
+    }
+
+    /** Style score for a whole trip (same formula as the 20-min window); null under [MIN_KM]. */
+    fun tripScore(km: Double, sec: Double, liters: Double, accel: Int, brake: Int, highRpmSec: Double): Double? =
+        if (km < MIN_KM || sec <= 0) null else parts(km, sec, liters, accel, brake, highRpmSec).third
 
     private fun expected(speed: Double): Double {
         if (speed <= EXPECTED.first().first) return EXPECTED.first().second

@@ -153,6 +153,24 @@ HealthReport evaluateHealth(ObdState obd) {
     ));
   }
 
+  // --- Readiness monitors (PID 01): after a code clear or battery disconnect they are "not ready"
+  // until the ECU finishes its self-tests during normal driving. Informational, no penalty.
+  final readiness = v['readiness']?.toInt();
+  if (readiness != null) {
+    final r = decodeReadiness(readiness);
+    final notReady = r.where((m) => !m.ready).map((m) => m.name).toList();
+    items.add(HealthItem(
+      title: 'Готовность систем',
+      value: '${r.length - notReady.length} / ${r.length}',
+      status: notReady.isEmpty ? HealthStatus.ok : HealthStatus.warn,
+      norm: 'все самотесты пройдены',
+      hint: notReady.isEmpty
+          ? null
+          : 'Не готовы: ${notReady.join(', ')}. Норма после сброса ошибок или отключения АКБ — '
+              'поездите 2–3 дня (город + трасса). Если не проходят неделями — проверьте эти системы',
+    ));
+  }
+
   // --- Coolant / thermostat
   final coolant = v['coolant'];
   if (coolant != null) {
@@ -216,6 +234,30 @@ HealthReport evaluateHealth(ObdState obd) {
       norm: '12.4–12.7 В',
       hint: st == HealthStatus.ok ? null : 'АКБ разряжена или стареет: зарядить, проверить утечку тока',
       bar: restingBar.withValue(resting),
+      penalty: switch (st) { HealthStatus.ok => 0, HealthStatus.warn => 5, _ => 10 },
+    ));
+  }
+
+  final crank = h.crankV;
+  if (crank != null) {
+    final limit = crankLimitV(h.crankCoolant);
+    final st = crank >= limit + 0.3
+        ? HealthStatus.ok
+        : crank >= limit
+            ? HealthStatus.warn
+            : HealthStatus.bad;
+    items.add(HealthItem(
+      title: 'Пуск: просадка АКБ',
+      value: '${_f(crank, 2)} В',
+      status: st,
+      norm: 'не ниже ${_f(limit, 1)} В'
+          '${h.crankCoolant == null ? '' : ' при ${_f(h.crankCoolant!)} °C'}',
+      hint: switch (st) {
+        HealthStatus.ok => null,
+        HealthStatus.warn => 'АКБ на грани: зарядите и проверьте под нагрузкой, зимой может не завести',
+        _ => 'АКБ не держит нагрузку стартера: проверка под нагрузкой / замена, клеммы и масса',
+      },
+      bar: HealthBar(min: 7, max: 11.5, okLo: limit + 0.3, okHi: 11.5, warnLo: limit, warnHi: 11.5, value: crank),
       penalty: switch (st) { HealthStatus.ok => 0, HealthStatus.warn => 5, _ => 10 },
     ));
   }
@@ -374,12 +416,118 @@ HealthReport evaluateHealth(ObdState obd) {
     ));
   }
 
+  // --- Personal norm: idle readings vs the remembered baseline
+  if (h.baseline.isNotEmpty) {
+    for (var i = 0; i < items.length; i++) {
+      final key = _baselineKeyFor[items[i].title];
+      final value = key == null ? null : idle[key];
+      if (key == null || value == null) continue;
+      items[i] = _withBaseline(items[i], key, value, h.baseline[key]);
+    }
+  }
+
   final penalty = items.fold<int>(0, (sum, i) => sum + i.penalty);
   return HealthReport(
     index: (100 - penalty).clamp(0, 100),
     items: items,
     idleReady: idle.isNotEmpty,
     connected: true,
+  );
+}
+
+/// SAE J1979 PID 01, spark ignition. [packed] = B<<16 | C<<8 | D:
+///  B bits 0-2: misfire / fuel system / components supported, bits 4-6: same, incomplete;
+///  C bits 0-7: catalyst, heated catalyst, EVAP, secondary air, A/C, O2 sensor, O2 heater, EGR supported;
+///  D bits 0-7: same, incomplete (1 = not ready).
+List<({String name, bool ready})> decodeReadiness(int packed) {
+  final b = (packed >> 16) & 0xFF;
+  final c = (packed >> 8) & 0xFF;
+  final d = packed & 0xFF;
+  const continuous = ['пропуски зажигания', 'топливная система', 'компоненты'];
+  const periodic = [
+    'катализатор',
+    'подогрев катализатора',
+    'система EVAP',
+    'вторичный воздух',
+    'кондиционер',
+    'лямбда-зонд',
+    'подогрев лямбда-зонда',
+    'EGR',
+  ];
+  return [
+    for (var i = 0; i < 3; i++)
+      if (b & (1 << i) != 0) (name: continuous[i], ready: b & (1 << (i + 4)) == 0),
+    for (var i = 0; i < 8; i++)
+      if (c & (1 << i) != 0) (name: periodic[i], ready: d & (1 << i) == 0),
+  ];
+}
+
+/// Battery voltage under a 270 A load for 15 s must stay above this (repair manual, by battery temperature).
+/// Coolant before the start stands in for the battery temperature (warm engine -> 20 °C row).
+/// ELM measures on the OBD pin, ~0.2 V below the battery terminals -> limit − 0.2.
+const _crankTable = [(-18.0, 8.2), (-12.0, 8.4), (-7.0, 8.6), (-1.0, 8.8), (4.0, 9.0), (10.0, 9.1), (16.0, 9.2), (20.0, 9.3)];
+
+double crankLimitV(double? coolant) {
+  final t = (coolant ?? 20).clamp(_crankTable.first.$1, _crankTable.last.$1);
+  for (var i = 1; i < _crankTable.length; i++) {
+    final (t1, v1) = _crankTable[i];
+    if (t <= t1) {
+      final (t0, v0) = _crankTable[i - 1];
+      return v0 + (v1 - v0) * (t - t0) / (t1 - t0) - 0.2;
+    }
+  }
+  return _crankTable.last.$2 - 0.2;
+}
+
+/// Health item title -> HealthData.idle key that has a personal baseline.
+const _baselineKeyFor = {
+  'Долгосрочная коррекция (LTFT)': 'ltft',
+  'Краткосрочная коррекция (STFT)': 'stft',
+  'Обороты ХХ': 'rpm',
+  'Стабильность ХХ': 'rpmSd',
+  'Давление во впуске (MAP) на ХХ': 'map',
+  'Нагрузка на ХХ': 'load',
+  'Угол зажигания на ХХ': 'timing',
+};
+
+/// Minimum σ per key, so a very steady baseline does not turn normal noise into alarms.
+const _minSd = {'rpm': 15.0, 'rpmSd': 5.0, 'map': 1.5, 'stft': 2.0, 'ltft': 1.5, 'load': 2.0, 'timing': 1.5};
+
+/// z = (x − μ) / max(σ, σ_min):  |z| ≤ 2 normal, ≤ 3 warning, > 3 bad.
+/// The worse of the general norm and the personal one wins.
+HealthItem _withBaseline(HealthItem item, String key, double value, (double, double)? base) {
+  if (base == null) return item;
+  final (mean, sd) = base;
+  final z = (value - mean) / (sd < _minSd[key]! ? _minSd[key]! : sd);
+  final personal = z.abs() <= 2
+      ? HealthStatus.ok
+      : z.abs() <= 3
+          ? HealthStatus.warn
+          : HealthStatus.bad;
+  final digits = key == 'rpm' || key == 'rpmSd' || key == 'map' ? 0 : 1;
+  final norm = '${item.norm} · ваша ${_f(mean, digits)}±${_f(2 * (sd < _minSd[key]! ? _minSd[key]! : sd), digits)}';
+  final worse = personal.index > item.status.index && item.status != HealthStatus.unknown;
+  if (!worse) {
+    return HealthItem(
+      title: item.title,
+      value: item.value,
+      status: item.status,
+      norm: norm,
+      hint: item.hint,
+      bar: item.bar,
+      penalty: item.penalty,
+    );
+  }
+  return HealthItem(
+    title: item.title,
+    value: item.value,
+    status: personal,
+    norm: norm,
+    hint: item.hint ??
+        'Ушло от вашей нормы на ${_f(z.abs(), 1)}σ (${z > 0 ? 'выше' : 'ниже'}) — '
+            'сравните с тем, что было после ТО',
+    bar: item.bar,
+    penalty: item.penalty + (personal == HealthStatus.bad ? 6 : 3),
   );
 }
 

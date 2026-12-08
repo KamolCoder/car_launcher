@@ -2,6 +2,59 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
+/// Nearest camera ahead (RadarService.kt).
+class RadarNext {
+  RadarNext(Map<Object?, Object?> m)
+      : type = (m['type'] as num?)?.toInt() ?? 0,
+        distance = (m['distance'] as num?)?.toDouble() ?? 0,
+        limit = (m['limit'] as num?)?.toInt() ?? 0,
+        limitKnown = m['limitKnown'] == true,
+        label = m['label'] as String? ?? '',
+        rel = (m['rel'] as num?)?.toDouble() ?? 0,
+        over = m['over'] == true,
+        alert = m['alert'] == true;
+
+  /// 0 = radar, 1 = radar + camera, 2 = camera (red light / lanes).
+  final int type;
+  final double distance;
+  final int limit;
+  final bool limitKnown;
+  final String label;
+
+  /// Direction to the camera relative to the heading, degrees (-180..180, negative = left).
+  final double rel;
+
+  /// Speed above limit + tolerance.
+  final bool over;
+
+  /// Within the warning distance (400 m in town, 700 m on highways).
+  final bool alert;
+
+  bool get measuresSpeed => type != 2;
+  String get kind => switch (type) { 0 => 'Радар', 1 => 'Радар + камера', _ => 'Камера' };
+}
+
+class RadarState {
+  RadarState(Map<Object?, Object?> m)
+      : enabled = m['enabled'] != false,
+        active = m['active'] == true,
+        cameras = (m['cameras'] as num?)?.toInt() ?? 1,
+        count = (m['count'] as num?)?.toInt() ?? 0,
+        next = m['next'] is Map ? RadarNext(m['next'] as Map<Object?, Object?>) : null;
+
+  static final none = RadarState(const {});
+
+  final bool enabled;
+
+  /// GPS is running (ignition ON, permission granted).
+  final bool active;
+
+  /// Plain cameras: 0 = off, 1 = icon only, 2 = with sound.
+  final int cameras;
+  final int count;
+  final RadarNext? next;
+}
+
 /// Snapshot of the active media session (Yandex Music or any other player).
 class MediaState {
   const MediaState({
@@ -95,7 +148,7 @@ class ObdState {
   final List<int> supportedPids;
 
   /// Keys: rpm, speed (km/h), map (kPa), maf (g/s), throttle (%), load (%), coolant (°C), iat (°C),
-  /// timing (°), fuel (%), voltage (V, ATRV).
+  /// timing (°), fuel (%), voltage (V, ATRV), readiness (PID 01 bytes B<<16 | C<<8 | D).
   final Map<String, double> values;
   final bool hasPermission;
 
@@ -201,6 +254,12 @@ class HealthData {
     this.maxCoolant,
     this.chargingV,
     this.restingV,
+    this.crankV,
+    this.crankCoolant,
+    this.crankAt,
+    this.baseline = const {},
+    this.baselineAt,
+    this.baselineProgress,
   });
 
   static const empty = HealthData();
@@ -218,6 +277,19 @@ class HealthData {
   final double? chargingV;
   final double? restingV;
 
+  /// Lowest battery voltage during the last engine start (ELM, OBD pin) and the coolant temperature then.
+  final double? crankV;
+  final double? crankCoolant;
+  final DateTime? crankAt;
+
+  /// Personal warm-idle norm: key (as in [idle]) -> (mean, sd).
+  final Map<String, (double, double)> baseline;
+  final DateTime? baselineAt;
+
+  /// Warm-idle minutes collected for a new baseline (null = not collecting), out of [baselineSamples].
+  final int? baselineProgress;
+  static const baselineSamples = 10;
+
   factory HealthData.fromMap(Map<Object?, Object?> m) => HealthData(
         idle: {
           for (final e in ((m['idle'] as Map?) ?? const {}).entries) e.key as String: (e.value as num).toDouble(),
@@ -232,11 +304,54 @@ class HealthData {
         maxCoolant: _d(m['maxCoolant']),
         chargingV: _d(m['chargingV']),
         restingV: _d(m['restingV']),
+        crankV: _d((m['crank'] as Map?)?['v']),
+        crankCoolant: _d((m['crank'] as Map?)?['t']),
+        crankAt: (m['crank'] as Map?)?['ts'] == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(((m['crank'] as Map)['ts'] as num).toInt()),
+        baseline: {
+          for (final e in ((m['baseline'] as Map?) ?? const {}).entries)
+            e.key as String: (((e.value as List)[0] as num).toDouble(), ((e.value as List)[1] as num).toDouble()),
+        },
+        baselineAt: m['baselineTs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['baselineTs'] as num).toInt()),
+        baselineProgress: (m['baselineProgress'] as num?)?.toInt(),
+      );
+}
+
+/// Oil top-ups since the last oil change (TripRecorder.oilTopUps).
+class OilTopUps {
+  const OilTopUps({required this.list, required this.liters, this.km, this.per1000, required this.norm});
+
+  final List<({DateTime ts, double odo, double liters})> list;
+  final double liters;
+
+  /// km since the oil change (null = change not marked).
+  final double? km;
+
+  /// L per 1000 km, from 500 km after the change.
+  final double? per1000;
+
+  /// Owner's manual norm, L per 1000 km.
+  final double norm;
+
+  factory OilTopUps.fromMap(Map<Object?, Object?> m) => OilTopUps(
+        list: [
+          for (final e in (m['list'] as List?) ?? const [])
+            (
+              ts: DateTime.fromMillisecondsSinceEpoch(((e as Map)['ts'] as num).toInt()),
+              odo: (e['odo'] as num).toDouble(),
+              liters: (e['liters'] as num).toDouble(),
+            ),
+        ],
+        liters: _d(m['liters']) ?? 0,
+        km: _d(m['km']),
+        per1000: _d(m['per1000']),
+        norm: _d(m['norm']) ?? 0.6,
       );
 }
 
 class DtcState {
-  const DtcState({this.stored, this.pending, this.readAt, this.message});
+  const DtcState({this.stored, this.pending, this.readAt, this.message, this.freezeDtc, this.freeze = const {}});
 
   static const empty = DtcState();
 
@@ -248,11 +363,20 @@ class DtcState {
   /// Result of the last clear request.
   final String? message;
 
+  /// Freeze frame (mode 02): the code that stored it and the live-value keys at that moment.
+  final String? freezeDtc;
+  final Map<String, double> freeze;
+
   factory DtcState.fromMap(Map<Object?, Object?> m) => DtcState(
         stored: (m['stored'] as List?)?.cast<String>(),
         pending: (m['pending'] as List?)?.cast<String>(),
         readAt: m['ts'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['ts'] as num).toInt()),
         message: m['message'] as String?,
+        freezeDtc: (m['freeze'] as Map?)?['dtc'] as String?,
+        freeze: {
+          for (final e in (((m['freeze'] as Map?)?['values'] as Map?) ?? const {}).entries)
+            e.key as String: (e.value as num).toDouble(),
+        },
       );
 }
 
@@ -341,6 +465,17 @@ class TripEntry {
     required this.liters,
     required this.maxSpeed,
     required this.seconds,
+    this.odoStart,
+    this.odoEnd,
+    this.movingSeconds,
+    this.idleSeconds,
+    this.harshAccel,
+    this.harshBrake,
+    this.highRpmSeconds,
+    this.maxRpm,
+    this.maxCoolant,
+    this.score,
+    this.speeds = const [],
   });
 
   final DateTime start;
@@ -351,6 +486,29 @@ class TripEntry {
 
   /// Engine running time.
   final double seconds;
+
+  // Details (null for trips recorded before they were added)
+  final double? odoStart;
+  final double? odoEnd;
+  final double? movingSeconds;
+
+  /// Engine running, speed < 2 km/h.
+  final double? idleSeconds;
+  final int? harshAccel;
+  final int? harshBrake;
+
+  /// Time above 3500 rpm.
+  final double? highRpmSeconds;
+  final double? maxRpm;
+  final double? maxCoolant;
+
+  /// Driving style 0-100 (same formula as the 20-min score), null under 2 km.
+  final double? score;
+
+  /// Speed every 10 s, km/h.
+  final List<int> speeds;
+
+  bool get hasDetails => movingSeconds != null;
 }
 
 class FuelEntry {
@@ -434,6 +592,19 @@ class CarSettings {
   int get tolerance => (m['tolerance'] as num?)?.toInt() ?? 5;
   /// Fuel price, sum per liter (0 = not set). Updated by every refuel with a price.
   double get fuelPrice => _d(m['fuelPrice']) ?? 0;
+  /// VE corrected automatically on every full refuel (TripRecorder.calibrateVe).
+  bool get veAuto => m['veAuto'] as bool? ?? true;
+
+  /// actual / computed liters at the last auto-calibration.
+  double? get veLastRatio => _d(m['veLastRatio']);
+  DateTime? get veAutoAt =>
+      m['veAutoTs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['veAutoTs'] as num).toInt());
+
+  /// Home driving widget: 'l100' (consumption) or 'range' (km left on the fuel).
+  String get ecoView => m['ecoView'] as String? ?? 'l100';
+
+  /// Home page theme: 'classic' (music + round gauge) or 'sport' (info screen + tachometer with a needle).
+  String get homeTheme => m['homeTheme'] as String? ?? 'classic';
   int get activeLimit => limitMode == 'highway' ? limitHighway : limitCity;
 }
 
@@ -456,6 +627,19 @@ class LogApi {
 
   static Future<void> setSetting(String key, Object value) =>
       _ch.invokeMethod('setSetting', {'key': key, 'value': value});
+
+  static Future<OilTopUps> oilTopUps() async =>
+      OilTopUps.fromMap((await _ch.invokeMapMethod<Object?, Object?>('oilTopUps')) ?? const {});
+
+  static Future<void> addOilTopUp(double liters) => _ch.invokeMethod('addOilTopUp', {'liters': liters});
+
+  static Future<void> deleteOilTopUp(DateTime ts) =>
+      _ch.invokeMethod('deleteOilTopUp', {'ts': ts.millisecondsSinceEpoch});
+
+  /// Collect a new personal warm-idle norm over the next 10 warm-idle minutes.
+  static Future<void> baselineStart() => _ch.invokeMethod('baselineStart');
+
+  static Future<void> baselineClear() => _ch.invokeMethod('baselineClear');
 
   static Future<void> setOdometer(double km) => _ch.invokeMethod('setOdometer', {'km': km});
 
@@ -509,6 +693,20 @@ class LogApi {
             liters: _d(m['liters']) ?? 0,
             maxSpeed: _d(m['maxSpeed']) ?? 0,
             seconds: _d(m['seconds']) ?? 0,
+            odoStart: _d(m['odo_start']),
+            odoEnd: _d(m['odo_end']),
+            movingSeconds: _d(m['moving_s']),
+            idleSeconds: _d(m['idle_s']),
+            harshAccel: _d(m['harsh_accel'])?.round(),
+            harshBrake: _d(m['harsh_brake'])?.round(),
+            highRpmSeconds: _d(m['high_rpm_s']),
+            maxRpm: _d(m['max_rpm']),
+            maxCoolant: _d(m['max_coolant']),
+            score: _d(m['score']),
+            speeds: [
+              for (final v in (m['speeds'] as String? ?? '').split(','))
+                if (int.tryParse(v) != null) int.parse(v),
+            ],
           ),
       ];
 
@@ -646,6 +844,23 @@ class NativeBridge {
   static Future<void> exitSplit() => _system.invokeMethod('exitSplit');
 
   static Future<bool> openDialer() => _bool('openDialer');
+
+  /// Launchable apps on the tablet: [{package, label}], sorted by name.
+  static Future<List<({String package, String label})>> installedApps() async {
+    final list = await _system.invokeListMethod<Object?>('installedApps') ?? const [];
+    return [
+      for (final e in list)
+        if (e is Map) (package: e['package'] as String, label: e['label'] as String),
+    ];
+  }
+
+  /// App icon as PNG bytes, null if the app is not installed.
+  static Future<Uint8List?> appIcon(String packageName, {int size = 96}) =>
+      _system.invokeMethod<Uint8List>('appIcon', {'package': packageName, 'size': size});
+
+  /// Dock layout as a JSON array of item ids; null = default layout.
+  static Future<String?> dockItems() => _system.invokeMethod<String>('dockItems');
+  static Future<void> setDockItems(String? json) => _system.invokeMethod('setDockItems', {'json': json});
   static Future<bool> launchApp(String packageName) async =>
       await _system.invokeMethod<bool>('launchApp', {'package': packageName}) ?? false;
 
@@ -653,6 +868,27 @@ class NativeBridge {
   static Future<void> startVoice() => _system.invokeMethod('startVoice');
   static Future<bool> voiceFloating() => _bool('voiceFloating');
   static Future<void> setVoiceFloating(bool on) => _system.invokeMethod('setVoiceFloating', {'on': on});
+
+  /// Wake word «Привет, машина»: {enabled, model: none|downloading|ready|error, progress, error, listening, mic, label}.
+  static Future<Map<String, dynamic>> wakeState() async {
+    final m = await _system.invokeMapMethod<String, dynamic>('wakeState');
+    return m ?? const {};
+  }
+
+  static Future<void> setWakeEnabled(bool on) => _system.invokeMethod('setWakeEnabled', {'on': on});
+  static Future<void> downloadWakeModel() => _system.invokeMethod('downloadWakeModel');
+
+  /// Radar warnings state; polled once a second by [radarProvider].
+  static Future<RadarState> radarState() async =>
+      RadarState(await _system.invokeMapMethod<Object?, Object?>('radarState') ?? const {});
+
+  /// key: 'enabled' (bool) or 'cameras' (0 off / 1 icon / 2 sound).
+  static Future<void> setRadarSetting(String key, Object value) =>
+      _system.invokeMethod('setRadarSetting', {'key': key, 'value': value});
+
+  /// Sets the wake phrase; returns {ok, phrase, label, missing: [words unknown to the model], checked}.
+  static Future<Map<String, dynamic>> setWakePhrase(String phrase) async =>
+      await _system.invokeMapMethod<String, dynamic>('setWakePhrase', {'phrase': phrase}) ?? const {};
 
   /// Launcher page requested by a voice command (0 = home … 4 = journal).
   static Stream<int> voicePages() => _voice.receiveBroadcastStream().map((e) => (e as num).toInt());

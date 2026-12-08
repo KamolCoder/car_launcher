@@ -1,5 +1,9 @@
 package uz.kamol.car_launcher
 
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONObject
+
 /**
  * Aggregates live OBD values into engine-health readings (see health_rules.dart for the norms).
  *
@@ -8,6 +12,10 @@ package uz.kamol.car_launcher
  *  O2 sensor  = transitions across 0.45 V (hysteresis 0.30 / 0.60 V) in closed loop, per 10 s; min/max voltage.
  *  Warm-up    = minutes from a cold start (< 40 °C) to 80 °C.
  *  Charging   = mean voltage with rpm > 600; resting = last voltage with the engine stopped.
+ *  Cranking   = lowest voltage in the [CRANK_WINDOW_MS] before rpm first exceeds 400 (ObdManager polls ATRV
+ *               several times a second while the engine is stopped). Kept with the coolant temperature.
+ *  Baseline   = "remember as normal": the next [BASELINE_SAMPLES] warm-idle minutes give mean and
+ *               standard deviation per idle value; health_rules.dart flags drift beyond 2σ / 3σ.
  *
  * A day's warm-idle averages are stored in CarDb.health for trends (at most once a minute).
  * Called on the OBD worker thread; snapshot() from any thread.
@@ -18,6 +26,65 @@ object HealthMonitor {
     private const val WINDOW_MS = 60_000L
     private const val MIN_WINDOW_MS = 30_000L
     private const val SAVE_EVERY_MS = 60_000L
+    private const val CRANK_WINDOW_MS = 5_000L
+    const val BASELINE_SAMPLES = 10
+    private val BASELINE_KEYS = listOf("rpm", "rpmSd", "map", "stft", "ltft", "load", "timing")
+
+    private var prefs: SharedPreferences? = null
+
+    // cranking
+    private val stoppedVolts = ArrayDeque<Sample>()
+    private var wasRunning = false
+    private var crank: Map<String, Any?>? = null
+
+    // baseline
+    private var baseline: Map<String, DoubleArray>? = null // key -> [mean, sd]
+    private var baselineTs = 0L
+    private var baselineCollect: MutableList<Map<String, Double>>? = null
+    private var lastBaselineSample = 0L
+
+    @Synchronized
+    fun init(context: Context) {
+        if (prefs != null) return
+        val p = context.applicationContext.getSharedPreferences("health", Context.MODE_PRIVATE)
+        prefs = p
+        try {
+            p.getString("crank", null)?.let { json ->
+                val o = JSONObject(json)
+                crank = mapOf(
+                    "v" to o.getDouble("v"),
+                    "t" to if (o.has("t")) o.getDouble("t") else null,
+                    "ts" to o.getLong("ts"),
+                )
+            }
+            p.getString("baseline", null)?.let { json ->
+                val o = JSONObject(json)
+                baselineTs = o.optLong("ts")
+                val keys = o.getJSONObject("values")
+                baseline = keys.keys().asSequence().associateWith { k ->
+                    val a = keys.getJSONArray(k)
+                    doubleArrayOf(a.getDouble(0), a.getDouble(1))
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("HealthMonitor", "prefs read failed", e)
+        }
+    }
+
+    /** Starts collecting a new personal baseline (the old one stays until the new one is complete). */
+    @Synchronized
+    fun startBaseline() {
+        baselineCollect = mutableListOf()
+        lastBaselineSample = 0L
+    }
+
+    @Synchronized
+    fun clearBaseline() {
+        baselineCollect = null
+        baseline = null
+        baselineTs = 0L
+        prefs?.edit()?.remove("baseline")?.apply()
+    }
 
     private class Sample(val ts: Long, val v: Double)
 
@@ -69,6 +136,16 @@ object HealthMonitor {
         val coolant = v["coolant"]
         val speed = v["speed"]
         val running = rpm != null && rpm > 400
+
+        // --- cranking dip: remember voltages while stopped, take the minimum on the start edge
+        val volt = v["voltage"]
+        if (!running) {
+            if (volt != null && (stoppedVolts.isEmpty() || stoppedVolts.last().ts != now)) stoppedVolts.addLast(Sample(now, volt))
+            prune(stoppedVolts, now - CRANK_WINDOW_MS)
+        } else if (!wasRunning) {
+            onEngineStarted(now, coolant)
+        }
+        wasRunning = running
 
         // --- session: warm-up, max coolant, voltages
         if (running && runningSince == 0L) runningSince = now
@@ -135,6 +212,7 @@ object HealthMonitor {
         agg["rpmSd"] = Math.sqrt(rpmQ.sumOf { (it.v - mean) * (it.v - mean) } / rpmQ.size)
         lastIdle = agg
         lastIdleTs = now
+        collectBaseline(now, agg)
         if (now - lastSave >= SAVE_EVERY_MS) {
             save(
                 now,
@@ -148,6 +226,49 @@ object HealthMonitor {
                 ),
             )
         }
+    }
+
+    /**
+     * The starter pulls 150-250 A, close to the 270 A load test of the repair manual, so the lowest voltage
+     * during cranking shows the battery state. Valid only if a real dip was seen (>= 0.5 V below resting):
+     * otherwise the adapter connected after the start.
+     */
+    private fun onEngineStarted(now: Long, coolant: Double?) {
+        val samples = stoppedVolts.toList()
+        stoppedVolts.clear()
+        if (samples.size < 3) return
+        val min = samples.minOf { it.v }
+        val before = samples.first().v
+        if (before - min < 0.5) return
+        val result = mapOf("v" to min, "t" to coolant, "ts" to now)
+        crank = result
+        val o = JSONObject().put("v", min).put("ts", now)
+        if (coolant != null) o.put("t", coolant)
+        prefs?.edit()?.putString("crank", o.toString())?.apply()
+    }
+
+    /** One sample per warm-idle minute; after [BASELINE_SAMPLES] the baseline is stored. */
+    private fun collectBaseline(now: Long, agg: Map<String, Double>) {
+        val list = baselineCollect ?: return
+        if (now - lastBaselineSample < WINDOW_MS) return
+        lastBaselineSample = now
+        list.add(HashMap(agg))
+        if (list.size < BASELINE_SAMPLES) return
+
+        val result = HashMap<String, DoubleArray>()
+        for (key in BASELINE_KEYS) {
+            val xs = list.mapNotNull { it[key] }
+            if (xs.size < BASELINE_SAMPLES / 2) continue
+            val mean = xs.average()
+            val sd = Math.sqrt(xs.sumOf { (it - mean) * (it - mean) } / xs.size)
+            result[key] = doubleArrayOf(mean, sd)
+        }
+        baseline = result
+        baselineTs = now
+        baselineCollect = null
+        val values = JSONObject()
+        for ((k, a) in result) values.put(k, org.json.JSONArray().put(a[0]).put(a[1]))
+        prefs?.edit()?.putString("baseline", JSONObject().put("ts", now).put("values", values).toString())?.apply()
     }
 
     private fun save(now: Long, values: Map<String, Double?>) {
@@ -181,6 +302,10 @@ object HealthMonitor {
             "maxCoolant" to maxCoolant,
             "chargingV" to chargingVoltage(),
             "restingV" to restingVoltage,
+            "crank" to crank?.let { HashMap(it) },
+            "baseline" to baseline?.mapValues { listOf(it.value[0], it.value[1]) },
+            "baselineTs" to if (baselineTs == 0L) null else baselineTs,
+            "baselineProgress" to baselineCollect?.size,
         )
     }
 

@@ -26,7 +26,10 @@ abstract class BaseCarActivity : FlutterActivity() {
         private const val OBD_STATE_CHANNEL = "car_launcher/obd_state"
         private const val LOG_CHANNEL = "car_launcher/log"
         private const val VOICE_CHANNEL = "car_launcher/voice"
-        private val LOG_MUTATIONS = setOf("setSetting", "setOdometer", "addFuel", "deleteFuel", "serviceDone", "setServiceInterval")
+        private val LOG_MUTATIONS = setOf(
+            "setSetting", "setOdometer", "addFuel", "deleteFuel", "serviceDone", "setServiceInterval",
+            "baselineStart", "baselineClear", "addOilTopUp", "deleteOilTopUp",
+        )
         private const val REQUEST_BLUETOOTH = 4201
     }
 
@@ -56,6 +59,7 @@ abstract class BaseCarActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         MediaHub.init(this)
         TripRecorder.init(this)
+        HealthMonitor.init(this)
         ObdManager.init(this)
         CarState.readBattery(this)
         CarState.addListener(ignitionListener)
@@ -71,6 +75,8 @@ abstract class BaseCarActivity : FlutterActivity() {
         ObdManager.refresh() // Bluetooth permission may have just been granted
         applyScreenFlags(CarState.ignitionOn)
         AppVisibility.setLauncherVisible(true)
+        WakeWord.ensureRunning(this) // a microphone service may only start while we are in the foreground
+        RadarService.ensureRunning(this) // same for a location service
     }
 
     override fun onPause() {
@@ -266,6 +272,23 @@ abstract class BaseCarActivity : FlutterActivity() {
                     "tripList" -> result.success(TripRecorder.tripList(call.argument<Number>("limit")?.toInt() ?: 50))
                     "accelList" -> result.success(TripRecorder.accelList())
                     "healthHistory" -> result.success(HealthMonitor.history(call.argument<Number>("days")?.toInt() ?: 90))
+                    "oilTopUps" -> result.success(TripRecorder.oilTopUps())
+                    "addOilTopUp" -> {
+                        TripRecorder.addOilTopUp(call.argument<Number>("liters")!!.toDouble())
+                        result.success(null)
+                    }
+                    "deleteOilTopUp" -> {
+                        TripRecorder.deleteOilTopUp(call.argument<Number>("ts")!!.toLong())
+                        result.success(null)
+                    }
+                    "baselineStart" -> {
+                        HealthMonitor.startBaseline()
+                        result.success(null)
+                    }
+                    "baselineClear" -> {
+                        HealthMonitor.clearBaseline()
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
                 // Push fresh counters (odometer, fuel left...) to the UI even without OBD traffic
@@ -293,6 +316,17 @@ abstract class BaseCarActivity : FlutterActivity() {
                     val pkg = call.argument<String>("package")
                     result.success(pkg != null && SystemActions.launchApp(ctx, pkg))
                 }
+                "installedApps" -> InstalledApps.list(ctx) { result.success(it) }
+                "appIcon" -> {
+                    val pkg = call.argument<String>("package")
+                    val size = call.argument<Int>("size") ?: 96
+                    if (pkg == null) result.success(null) else InstalledApps.icon(ctx, pkg, size) { result.success(it) }
+                }
+                "dockItems" -> result.success(InstalledApps.dockItems(ctx))
+                "setDockItems" -> {
+                    InstalledApps.setDockItems(ctx, call.argument<String>("json"))
+                    result.success(null)
+                }
                 "isDashboard" -> result.success(isDashboard)
                 "openSplit" -> {
                     val pkg = call.argument<String>("package")
@@ -304,6 +338,26 @@ abstract class BaseCarActivity : FlutterActivity() {
                 }
                 "startVoice" -> {
                     VoiceActivity.start(ctx)
+                    result.success(null)
+                }
+                "radarState" -> result.success(RadarService.stateFor(ctx))
+                "setRadarSetting" -> {
+                    RadarSettings.set(ctx, call.argument<String>("key") ?: "", call.argument<Any>("value"))
+                    result.success(null)
+                }
+                "wakeState" -> result.success(WakeWord.state(ctx))
+                "setWakeEnabled" -> {
+                    val on = call.argument<Boolean>("on") ?: false
+                    if (on && !WakeWord.micGranted(ctx)) {
+                        requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 42)
+                    }
+                    if (on) WakeWord.download(ctx)
+                    WakeWord.setEnabled(ctx, on)
+                    result.success(null)
+                }
+                "setWakePhrase" -> WakeWord.setPhrase(ctx, call.argument<String>("phrase") ?: "") { result.success(it) }
+                "downloadWakeModel" -> {
+                    WakeWord.download(ctx)
                     result.success(null)
                 }
                 "voiceFloating" -> result.success(FloatingMic.isEnabled(ctx))
@@ -320,6 +374,7 @@ abstract class BaseCarActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_BLUETOOTH) ObdManager.refresh()
+        if (requestCode == 42) WakeWord.ensureRunning(this) // microphone for the wake word
     }
 
     /** Ignition ON -> keep screen on. OFF -> system screen timeout turns it off. */

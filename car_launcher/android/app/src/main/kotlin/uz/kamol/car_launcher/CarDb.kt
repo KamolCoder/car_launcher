@@ -8,12 +8,12 @@ import android.database.sqlite.SQLiteOpenHelper
 /**
  * Logbook storage.
  *  daily: per-day totals (day = "yyyy-MM-dd", local time)
- *  trips: one row per ignition cycle
+ *  trips: one row per ignition cycle (created once it reaches 0.1 km); v3 adds per-trip details
  *  fuel:  refuels; calc_total = cumulative computed fuel counter at that moment (for real-vs-computed)
  *  accel: 0-60 / 0-100 runs
  *  health: one row per day, warm-idle readings (trends)
  */
-class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 2) {
+class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE daily (day TEXT PRIMARY KEY, km REAL NOT NULL, liters REAL NOT NULL, seconds REAL NOT NULL)")
@@ -27,10 +27,17 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 2) {
         )
         db.execSQL("CREATE TABLE accel (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind INTEGER NOT NULL, seconds REAL NOT NULL)")
         createHealth(db)
+        addTripDetails(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createHealth(db)
+        if (oldVersion < 3) addTripDetails(db)
+    }
+
+    /** v3: per-trip details; NULL for trips recorded before. */
+    private fun addTripDetails(db: SQLiteDatabase) {
+        for ((col, type) in TRIP_DETAILS) db.execSQL("ALTER TABLE trips ADD COLUMN $col $type")
     }
 
     private fun createHealth(db: SQLiteDatabase) {
@@ -71,6 +78,17 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 2) {
     companion object {
         /** Warm-idle averages: trims %, idle rpm and its spread, MAP kPa, charging V; warm-up minutes. */
         val HEALTH_COLUMNS = listOf("ltft", "stft", "idle_rpm", "idle_sd", "map", "volt", "warmup")
+
+        /**
+         * Trip details: odometer at start/end, seconds moving / idling (engine on, < 2 km/h),
+         * harsh accel/brake counts, seconds above 3500 rpm, max rpm / coolant, style score 0-100,
+         * speed every 10 s ("64,70,72,...", km/h).
+         */
+        val TRIP_DETAILS = listOf(
+            "odo_start" to "REAL", "odo_end" to "REAL", "moving_s" to "REAL", "idle_s" to "REAL",
+            "harsh_accel" to "INTEGER", "harsh_brake" to "INTEGER", "high_rpm_s" to "REAL",
+            "max_rpm" to "REAL", "max_coolant" to "REAL", "score" to "REAL", "speeds" to "TEXT",
+        )
     }
 
     // ------------------------------------------------------------ daily
@@ -106,54 +124,52 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 2) {
 
     // ------------------------------------------------------------ trips
 
-    fun insertTrip(start: Long): Long {
-        val v = ContentValues().apply {
-            put("start", start)
-            put("end", start)
-            put("km", 0.0)
-            put("liters", 0.0)
-            put("max_speed", 0.0)
-            put("seconds", 0.0)
-        }
-        return writableDatabase.insert("trips", null, v)
-    }
+    fun insertTrip(v: ContentValues): Long = writableDatabase.insert("trips", null, v)
 
-    fun updateTrip(id: Long, end: Long, km: Double, liters: Double, maxSpeed: Double, seconds: Double) {
-        val v = ContentValues().apply {
-            put("end", end)
-            put("km", km)
-            put("liters", liters)
-            put("max_speed", maxSpeed)
-            put("seconds", seconds)
-        }
+    fun updateTrip(id: Long, v: ContentValues) {
         writableDatabase.update("trips", v, "id = ?", arrayOf(id.toString()))
     }
 
-    fun deleteTrip(id: Long) {
-        writableDatabase.delete("trips", "id = ?", arrayOf(id.toString()))
+    /** Drops trips shorter than [minKm] except the one still being recorded. */
+    fun deleteShortTrips(minKm: Double, keepId: Long) {
+        writableDatabase.delete("trips", "km < ? AND id != ?", arrayOf(minKm.toString(), keepId.toString()))
     }
 
+    fun trip(id: Long): Map<String, Any?>? = queryTrips("WHERE id = ?", arrayOf(id.toString())).firstOrNull()
+
     fun trips(limit: Int): List<Map<String, Any?>> =
-        readableDatabase.rawQuery(
-            "SELECT id, start, end, km, liters, max_speed, seconds FROM trips ORDER BY start DESC LIMIT ?",
-            arrayOf(limit.toString()),
+        queryTrips("ORDER BY start DESC LIMIT ?", arrayOf(limit.toString()))
+
+    private fun queryTrips(tail: String, args: Array<String>): List<Map<String, Any?>> {
+        val extra = TRIP_DETAILS.map { it.first }
+        return readableDatabase.rawQuery(
+            "SELECT id, start, end, km, liters, max_speed, seconds, ${extra.joinToString(", ")} FROM trips $tail",
+            args,
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    add(
-                        mapOf(
-                            "id" to c.getLong(0),
-                            "start" to c.getLong(1),
-                            "end" to c.getLong(2),
-                            "km" to c.getDouble(3),
-                            "liters" to c.getDouble(4),
-                            "maxSpeed" to c.getDouble(5),
-                            "seconds" to c.getDouble(6),
-                        ),
+                    val row = hashMapOf<String, Any?>(
+                        "id" to c.getLong(0),
+                        "start" to c.getLong(1),
+                        "end" to c.getLong(2),
+                        "km" to c.getDouble(3),
+                        "liters" to c.getDouble(4),
+                        "maxSpeed" to c.getDouble(5),
+                        "seconds" to c.getDouble(6),
                     )
+                    extra.forEachIndexed { i, col ->
+                        val k = i + 7
+                        row[col] = when {
+                            c.isNull(k) -> null
+                            col == "speeds" -> c.getString(k)
+                            else -> c.getDouble(k)
+                        }
+                    }
+                    add(row)
                 }
             }
         }
+    }
 
     // ------------------------------------------------------------ fuel
 

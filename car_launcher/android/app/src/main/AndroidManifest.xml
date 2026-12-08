@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -28,6 +30,11 @@
         <package android:name="com.google.android.youtube" />
         <intent>
             <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <!-- Any launchable app can be added to the dock -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
@@ -116,6 +123,18 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Car head unit mode: reacts to ignition (charger state) to control media playback and keeps the OBD-II Bluetooth adapter connection while driving" />
         </service>
+
+        <!-- Radar warnings (GPS), started from the launcher while it is on screen -->
+        <service
+            android:name=".RadarService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
+        <!-- Wake word «Привет, машина» (offline Vosk), started from the launcher while it is on screen -->
+        <service
+            android:name=".WakeWordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- Device admin (force-lock only): screen off on ignition OFF -->
         <receiver

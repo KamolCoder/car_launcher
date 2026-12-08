@@ -11,6 +11,7 @@ import '../../core/widgets/app_background.dart';
 import '../../core/widgets/panel.dart';
 import '../car/car_alert.dart';
 import '../dock/dock.dart';
+import '../dock/dock_config.dart';
 import '../health/health_page.dart';
 import '../journal/journal_page.dart';
 import '../music/music_panel.dart';
@@ -20,6 +21,7 @@ import '../weather/weather.dart';
 import 'eco_bar.dart';
 import 'home_cards.dart';
 import 'overspeed_overlay.dart';
+import 'sport/sport_home.dart';
 import 'status_bar.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -43,8 +45,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _checkSetup();
+    DockConfig.instance.load();
     _voicePages = NativeBridge.voicePages().listen((page) {
-      if (_pages.hasClients) _goToPage(page.clamp(0, 4));
+      if (_pages.hasClients) _goToPage(page.clamp(0, 3));
     });
   }
 
@@ -79,7 +82,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   void _openJournal(int tab) {
     journalTab.value = tab;
-    _goToPage(4);
+    _goToPage(3);
   }
 
   void _goToPage(int page) => _pages.animateToPage(
@@ -136,15 +139,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                                     controller: _pages,
                                     onPageChanged: (i) => setState(() => _page = i),
                                     children: [
-                                      compact ? _compactHome(gap) : _wideHome(gap),
-                                      _titled(compact, gap, _carPage(compact, gap)),
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                                        children: [
-                                          StatusBar(compact: compact),
-                                          SizedBox(height: gap),
-                                          Expanded(child: ObdDashboard(compact: compact)),
-                                        ],
+                                      _home(compact, gap),
+                                      _titled(
+                                        compact,
+                                        gap,
+                                        ObdDashboard(compact: compact, bottom: _carCards(compact, gap)),
                                       ),
                                       _titled(compact, gap, const HealthPage()),
                                       const JournalPage(),
@@ -178,6 +177,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           Expanded(child: child),
         ],
       );
+
+  /// Home page in the theme chosen in the settings.
+  Widget _home(bool compact, double gap) {
+    final theme = ref.watch(carSettingsProvider).when(
+          data: (s) => s.homeTheme,
+          loading: () => HomeTheme.classic,
+          error: (_, __) => HomeTheme.classic,
+        );
+    if (theme == HomeTheme.sport) return SportHome(compact: compact, gap: gap);
+    return compact ? _compactHome(gap) : _wideHome(gap);
+  }
 
   /// Full screen: big music | big speed + driving style.
   Widget _wideHome(double gap) => Column(
@@ -222,26 +232,29 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         ],
       );
 
-  /// "Авто": car with key readings on top; weather and logbook cards below.
-  Widget _carPage(bool compact, double gap) => Column(
+  /// "Авто" page bottom row: small car | weather | today | since refuel | oil + odometer.
+  /// Split screen keeps only the logbook cards (weather is in the status bar anyway).
+  Widget _carCards(bool compact, double gap) => Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Expanded(flex: 5, child: Panel(padding: EdgeInsets.all(20), child: CarStage())),
-          SizedBox(height: gap),
+          if (!compact) ...[
+            Expanded(flex: 4, child: CarMiniCard(onTap: () => _goToPage(2))),
+            SizedBox(width: gap),
+            Expanded(flex: 4, child: Panel(padding: const EdgeInsets.all(16), child: WeatherPanel(compact: true))),
+            SizedBox(width: gap),
+          ],
+          Expanded(flex: 3, child: TodayCard(onTap: () => _openJournal(JournalTabs.mileage))),
+          SizedBox(width: gap),
+          Expanded(flex: 3, child: RefuelCard(onTap: () => _openJournal(JournalTabs.fuel))),
+          SizedBox(width: gap),
           Expanded(
-            flex: 2,
-            child: Row(
+            flex: 3,
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(flex: 2, child: Panel(padding: const EdgeInsets.all(20), child: WeatherPanel(compact: compact))),
-                SizedBox(width: gap),
-                Expanded(child: TodayCard(onTap: () => _openJournal(JournalTabs.mileage))),
-                SizedBox(width: gap),
-                Expanded(child: RefuelCard(onTap: () => _openJournal(JournalTabs.fuel))),
-                if (!compact) ...[
-                  SizedBox(width: gap),
-                  Expanded(child: OilCard(onTap: () => _openJournal(JournalTabs.service))),
-                ],
+                Expanded(child: OilLine(onTap: () => _openJournal(JournalTabs.service))),
+                SizedBox(height: gap / 2),
+                Expanded(child: OdometerLine(onTap: () => _openJournal(JournalTabs.mileage))),
               ],
             ),
           ),

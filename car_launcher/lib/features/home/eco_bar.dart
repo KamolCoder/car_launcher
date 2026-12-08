@@ -1,13 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/config.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/panel.dart';
 
-/// Driving style for the last 20 min: red (high consumption) → amber → green (economical).
-/// The value comes from EcoMonitor.kt and changes once a minute; the bar glides to it.
+/// Fuel left in the tank, L, and its source.
+/// OBD PID 2F (fuel level %) when the ECU reports it: L = % · 35 / 100;
+/// otherwise the logbook estimate (tank − computed liters since the last full refuel).
+({double? liters, double? pct, bool fromSensor}) fuelLeft(Map<String, double> values, LiveLog log) {
+  final pct = values['fuel'];
+  if (pct != null) return (liters: pct * AppConfig.fuelTankL / 100, pct: pct, fromSensor: true);
+  final l = log.fuelLeft;
+  return (liters: l, pct: l == null ? null : l / AppConfig.fuelTankL * 100, fromSensor: false);
+}
+
+/// Driving style for the last 20 min. Big number: average L/100 km (EcoMonitor.kt, updated once a minute).
+/// Tap: range on the remaining fuel at that consumption:
+///   range_km = fuel_left_L / l100 · 100
 class EcoBar extends ConsumerWidget {
   const EcoBar({super.key});
 
@@ -30,97 +42,218 @@ class EcoBar extends ConsumerWidget {
           loading: () => ObdState.unknown,
           error: (_, __) => ObdState.unknown,
         );
+    final settings = ref.watch(carSettingsProvider).when(
+          data: (s) => s,
+          loading: () => null,
+          error: (_, __) => null,
+        );
+    final showRange = settings?.ecoView == 'range';
     final eco = obd.connected ? obd.eco : null;
     final score = eco?.score;
     final color = score == null ? AppColors.textTertiary : colorFor(score);
 
-    final details = eco == null
-        ? (obd.connected ? 'Мало данных — нужно проехать 2 км' : 'Нет связи с OBD')
-        : [
-            '${eco.l100.toStringAsFixed(1)} л/100 (норма ${eco.expected.toStringAsFixed(1)})',
-            if (eco.harshAccel > 0) '${eco.harshAccel} резк. разгон.',
-            if (eco.harshBrake > 0) '${eco.harshBrake} резк. торм.',
-            if (eco.highRpmPct >= 3) '${eco.highRpmPct.round()} % > 3500 об',
-          ].join(' · ');
+    Future<void> toggle() async {
+      await LogApi.setSetting('ecoView', showRange ? 'l100' : 'range');
+      ref.invalidate(carSettingsProvider);
+    }
 
-    return Panel(
-      padding: const EdgeInsets.fromLTRB(22, 16, 22, 16),
-      glow: score != null && score < 40 ? AppColors.error : null,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            children: [
-              const Text('СТИЛЬ ВОЖДЕНИЯ · 20 МИН', style: AppText.label),
-              const Spacer(),
-              AnimatedDefaultTextStyle(
-                duration: const Duration(milliseconds: 600),
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: color),
-                child: Text(score == null ? '—' : '${labelFor(score)}  ${score.round()}'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 18,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(end: (score ?? 0) / 100),
-              duration: const Duration(milliseconds: 1500),
-              curve: Curves.easeInOutCubic,
-              builder: (context, t, _) => CustomPaint(painter: _EcoBarPainter(t, active: score != null)),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            details,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 16, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
-          ),
-        ],
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: toggle,
+      child: Panel(
+        padding: const EdgeInsets.fromLTRB(22, 12, 22, 12),
+        glow: score != null && score < 40 ? AppColors.error : null,
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 300),
+          child: showRange
+              ? _RangeView(key: const ValueKey('range'), obd: obd)
+              : _ConsumptionView(key: const ValueKey('l100'), obd: obd, color: color),
+        ),
       ),
     );
   }
 }
 
-/// Dim red→amber→green track; the filled part is bright up to [t] (0..1) with a glowing knob.
-class _EcoBarPainter extends CustomPainter {
-  _EcoBarPainter(this.t, {required this.active});
+/// "7.4 л/100" big, style label with a colored dot and details on the right.
+class _ConsumptionView extends StatelessWidget {
+  const _ConsumptionView({super.key, required this.obd, required this.color});
 
-  final double t;
-  final bool active;
-
-  static const _gradient = LinearGradient(colors: [AppColors.error, AppColors.warning, AppColors.ok], stops: [0.15, 0.5, 0.85]);
+  final ObdState obd;
+  final Color color;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final r = size.height / 2;
-    final track = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(r));
-    final shader = _gradient.createShader(Offset.zero & size);
+  Widget build(BuildContext context) {
+    final eco = obd.connected ? obd.eco : null;
+    final score = eco?.score;
+    final details = eco == null
+        ? (obd.connected ? 'Мало данных — нужно проехать 2 км' : 'Нет связи с OBD')
+        : [
+            'норма ${eco.expected.toStringAsFixed(1)}',
+            if (eco.harshAccel > 0) '${eco.harshAccel} резк. разгон.',
+            if (eco.harshBrake > 0) '${eco.harshBrake} резк. торм.',
+            if (eco.highRpmPct >= 3) '${eco.highRpmPct.round()} % > 3500 об',
+          ].join(' · ');
 
-    canvas.drawRRect(track, Paint()..shader = shader..color = Colors.white.withValues(alpha: 0.18));
-    canvas.drawRRect(track, Paint()..color = Colors.black.withValues(alpha: active ? 0.55 : 0.75));
-    if (!active) return;
-
-    final x = (t.clamp(0.0, 1.0) * size.width).clamp(r * 2, size.width);
-    canvas
-      ..save()
-      ..clipRRect(RRect.fromLTRBR(0, 0, x, size.height, Radius.circular(r)))
-      ..drawRRect(track, Paint()..shader = shader)
-      ..restore();
-
-    final knob = Offset(x - r, r);
-    final c = Color.lerp(
-      Color.lerp(AppColors.error, AppColors.warning, (t / 0.5).clamp(0.0, 1.0)),
-      AppColors.ok,
-      ((t - 0.5) / 0.35).clamp(0.0, 1.0),
-    )!;
-    canvas
-      ..drawCircle(knob, r + 4, Paint()..color = c.withValues(alpha: 0.6)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8))
-      ..drawCircle(knob, r - 2, Paint()..color = Colors.white);
+    return _TwoSided(
+      big: eco == null ? '—' : eco.l100.toStringAsFixed(1),
+      unit: 'л/100',
+      bigColor: score == null ? AppColors.textPrimary : color,
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 600),
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+              boxShadow: [if (score != null) BoxShadow(color: color.withValues(alpha: 0.7), blurRadius: 8)],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              score == null ? 'СТИЛЬ · 20 МИН' : '${labelFor(score)} · ${score.round()}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: color),
+            ),
+          ),
+        ],
+      ),
+      subtitle: details,
+    );
   }
 
+  static String labelFor(double score) => EcoBar.labelFor(score);
+}
+
+/// "~310 км" big, liters and % of the tank on the right.
+class _RangeView extends ConsumerWidget {
+  const _RangeView({super.key, required this.obd});
+
+  final ObdState obd;
+
   @override
-  bool shouldRepaint(_EcoBarPainter old) => old.t != t || old.active != active;
+  Widget build(BuildContext context, WidgetRef ref) {
+    final values = obd.connected ? obd.values : const <String, double>{};
+    final log = ref.watch(liveLogProvider);
+    final fuel = fuelLeft(values, log);
+    final l100 = obd.connected ? obd.eco?.l100 : null;
+
+    // Prefer the current 20-min consumption; fall back to the logbook range (average since full refuel).
+    final liters = fuel.liters;
+    final range = liters != null && l100 != null && l100 > 1 ? liters / l100 * 100 : log.range;
+    final low = fuel.pct != null && fuel.pct! < 15;
+    final color = low ? AppColors.warning : AppColors.textPrimary;
+
+    final parts = [
+      if (liters != null) '${liters.toStringAsFixed(liters < 10 ? 1 : 0)} л',
+      if (fuel.pct != null) '${fuel.pct!.round()} %',
+    ];
+    final subtitle = liters == null
+        ? 'Отметьте полную заправку в журнале'
+        : l100 != null
+            ? 'при ${l100.toStringAsFixed(1)} л/100 · ${fuel.fromSensor ? 'датчик' : 'по журналу'}'
+            : 'средний расход с заправки · ${fuel.fromSensor ? 'датчик' : 'по журналу'}';
+
+    return _TwoSided(
+      big: range == null ? '—' : '~${range.round()}',
+      unit: 'км',
+      bigColor: color,
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.local_gas_station_rounded, size: 20, color: low ? AppColors.warning : AppColors.textSecondary),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              parts.isEmpty ? 'ЗАПАС ХОДА' : parts.join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: low ? AppColors.warning : AppColors.textPrimary,
+                fontFeatures: AppText.tabular,
+              ),
+            ),
+          ),
+        ],
+      ),
+      subtitle: subtitle,
+      fuelPct: fuel.pct,
+    );
+  }
+}
+
+/// Compact layout: big value + unit on the left, title / subtitle on the right.
+/// [fuelPct] draws a thin tank gauge under the title (range view).
+class _TwoSided extends StatelessWidget {
+  const _TwoSided({
+    required this.big,
+    required this.unit,
+    required this.bigColor,
+    required this.title,
+    required this.subtitle,
+    this.fuelPct,
+  });
+
+  final String big;
+  final String unit;
+  final Color bigColor;
+  final Widget title;
+  final String subtitle;
+  final double? fuelPct;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            Text(big, style: AppText.display.copyWith(fontSize: 46, fontWeight: FontWeight.w300, color: bigColor)),
+            const SizedBox(width: 6),
+            Text(unit, style: AppText.label),
+          ],
+        ),
+        const SizedBox(width: 20),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              title,
+              const SizedBox(height: 4),
+              if (fuelPct != null) ...[
+                SizedBox(
+                  width: 120,
+                  height: 4,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      value: (fuelPct! / 100).clamp(0.0, 1.0),
+                      backgroundColor: Colors.white.withValues(alpha: 0.12),
+                      color: fuelPct! < 15 ? AppColors.warning : AppColors.accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 15, color: AppColors.textSecondary, fontFeatures: AppText.tabular),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }

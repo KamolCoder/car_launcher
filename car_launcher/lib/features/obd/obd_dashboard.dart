@@ -7,17 +7,21 @@ import '../../core/providers.dart';
 import '../../core/theme.dart';
 import '../../core/widgets/arc_gauge.dart';
 import '../../core/widgets/panel.dart';
-import '../car/car_alert.dart';
 import '../home/home_cards.dart';
 import 'fuel.dart';
 import 'gear.dart';
 import 'obd_screen.dart';
 
-/// Second page of the home PageView: big driving data from OBD.
+/// "Авто" page of the home PageView: big gauges from OBD on top, [bottom] cards row below.
+/// Speed panel corners: gear (top left), speed limit (top right), instant consumption (bottom left),
+/// 0–100 timer (bottom right).
 class ObdDashboard extends ConsumerWidget {
-  const ObdDashboard({super.key, this.compact = false});
+  const ObdDashboard({super.key, this.compact = false, required this.bottom});
 
   final bool compact;
+
+  /// Cards under the gauges (car, weather, logbook).
+  final Widget bottom;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -48,6 +52,8 @@ class ObdDashboard extends ConsumerWidget {
               children: [
                 Center(child: _SpeedCenter(speed: speed.kmh, fromGps: speed.fromGps)),
                 Positioned(left: 0, top: 0, child: _GearBadge(gear: gear, upshift: shouldUpshift(v, gear))),
+                Positioned(left: 0, bottom: 0, child: _Corner(label: 'РАСХОД', value: _fuelText(v))),
+                Positioned(right: 0, bottom: 0, child: _AccelCorner(log: obd.log)),
                 if (settings != null)
                   Positioned(
                     right: 0,
@@ -78,9 +84,64 @@ class ObdDashboard extends ConsumerWidget {
         ],
         Expanded(child: main),
         SizedBox(height: gap),
-        SizedBox(
-          height: compact ? 96 : 112,
-          child: _MetricsRow(values: v, log: obd.log, gap: gap),
+        SizedBox(height: compact ? 124 : 150, child: bottom),
+      ],
+    );
+  }
+
+  /// Instant consumption: L/100 km while moving, L/h when standing.
+  static String _fuelText(Map<String, double> v) {
+    final per100 = fuelPer100Km(v);
+    if (per100 != null) return '${per100.toStringAsFixed(1)} л/100';
+    final lph = fuelRateLph(v);
+    return lph == null ? '—' : '${lph.toStringAsFixed(1)} л/ч';
+  }
+}
+
+/// Small caption + value in a corner of the speed panel.
+class _Corner extends StatelessWidget {
+  const _Corner({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(label, style: AppText.label.copyWith(fontSize: 12)),
+        const SizedBox(height: 2),
+        Text(value, style: const TextStyle(fontSize: 22, color: AppColors.textPrimary, fontFeatures: AppText.tabular)),
+      ],
+    );
+  }
+}
+
+/// 0–100 km/h timer: armed at standstill, counts while running, otherwise the last result.
+class _AccelCorner extends StatelessWidget {
+  const _AccelCorner({required this.log});
+
+  final LiveLog log;
+
+  @override
+  Widget build(BuildContext context) {
+    final running = log.accelState == 'running';
+    final t = running ? log.accelElapsed : log.accelLast;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(log.accelState == 'armed' ? '0–100 · ГОТОВ' : '0–100', style: AppText.label.copyWith(fontSize: 12)),
+        const SizedBox(height: 2),
+        Text(
+          t == null ? '—' : '${t.toStringAsFixed(1)} с',
+          style: TextStyle(
+            fontSize: 22,
+            color: running ? AppColors.accent : AppColors.textPrimary,
+            fontFeatures: AppText.tabular,
+          ),
         ),
       ],
     );
@@ -328,111 +389,6 @@ class _GaugeFrame extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-// ------------------------------------------------------------------ bottom metrics
-
-class _MetricsRow extends StatelessWidget {
-  const _MetricsRow({required this.values, required this.log, required this.gap});
-
-  final Map<String, double> values;
-  final LiveLog log;
-  final double gap;
-
-  @override
-  Widget build(BuildContext context) {
-    final v = values;
-    final voltage = v['voltage'];
-    final isVoltageBad = voltageBad(v);
-
-    final per100 = fuelPer100Km(v);
-    final lph = fuelRateLph(v);
-    final (fuelValue, fuelUnit) = per100 != null
-        ? (per100.toStringAsFixed(1), 'л/100км')
-        : lph != null
-            ? (lph.toStringAsFixed(1), 'л/ч')
-            : ('—', 'расход');
-
-    final cells = [
-      _Metric(
-        label: 'АКБ',
-        value: voltage == null ? '—' : voltage.toStringAsFixed(1),
-        unit: 'В',
-        color: isVoltageBad ? AppColors.error : AppColors.textPrimary,
-      ),
-      _Metric(label: 'РАСХОД', value: fuelValue, unit: fuelUnit),
-      _Metric(
-        label: 'ВПУСК',
-        value: v['iat'] == null ? '—' : v['iat']!.round().toString(),
-        unit: '°C',
-      ),
-      _Metric(
-        label: 'ПРОБЕГ',
-        value: log.odometer == null ? '—' : formatKm(log.odometer!),
-        unit: 'км',
-      ),
-      _Metric(
-        label: '0–100',
-        value: switch (log.accelState) {
-          'running' => (log.accelElapsed ?? 0).toStringAsFixed(1),
-          _ => log.accelLast == null ? '—' : log.accelLast!.toStringAsFixed(1),
-        },
-        unit: log.accelState == 'armed' ? 'с · готов' : 'с',
-        color: log.accelState == 'running' ? AppColors.accent : AppColors.textPrimary,
-      ),
-    ];
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < cells.length; i++) ...[
-          if (i > 0) SizedBox(width: gap),
-          Expanded(child: cells[i]),
-        ],
-      ],
-    );
-  }
-}
-
-class _Metric extends StatelessWidget {
-  const _Metric({
-    required this.label,
-    required this.value,
-    required this.unit,
-    this.color = AppColors.textPrimary,
-  });
-
-  final String label;
-  final String value;
-  final String unit;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Panel(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.label.copyWith(fontSize: 14)),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(value, style: AppText.display.copyWith(fontSize: 44, color: color, letterSpacing: -1)),
-                const SizedBox(width: 6),
-                Text(unit, style: const TextStyle(fontSize: 16, color: AppColors.textSecondary)),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

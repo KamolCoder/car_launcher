@@ -37,6 +37,14 @@ class VoiceActivity : Activity() {
         private const val TAG = "VoiceActivity"
         private const val REQUEST_MIC = 41
 
+        // SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED / ERROR_LANGUAGE_UNAVAILABLE (API 31+).
+        private const val ERROR_LANGUAGE_NOT_SUPPORTED = 12
+        private const val ERROR_LANGUAGE_UNAVAILABLE = 13
+
+        /** The offline Russian pack is missing: skip the offline attempt for the rest of the process. */
+        @Volatile
+        private var offlineUnavailable = false
+
         fun start(context: Context) {
             val intent = Intent(context, VoiceActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
@@ -50,6 +58,7 @@ class VoiceActivity : Activity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    private var downloader: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingReply: String? = null
@@ -94,6 +103,8 @@ class VoiceActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
+        downloader?.destroy()
+        downloader = null
         tts?.stop()
         tts?.shutdown()
         tts = null
@@ -103,7 +114,7 @@ class VoiceActivity : Activity() {
 
     // ---------------------------------------------------------------- recognition
 
-    private fun listen() {
+    private fun listen(preferOffline: Boolean = !offlineUnavailable) {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             showMessage("Распознавание речи недоступно. Установите приложение Google")
             finishSoon(3000)
@@ -131,11 +142,29 @@ class VoiceActivity : Activity() {
 
             override fun onError(error: Int) {
                 if (done) return
+                val languageMissing = error == ERROR_LANGUAGE_UNAVAILABLE || error == ERROR_LANGUAGE_NOT_SUPPORTED
+                if (languageMissing && preferOffline) {
+                    // No offline Russian pack: start its download and retry right away with online recognition.
+                    Log.i(TAG, "Offline ru-RU unavailable ($error), retrying online")
+                    offlineUnavailable = true
+                    requestOfflineDownload()
+                    status.text = "Подключаюсь…"
+                    handler.post {
+                        r.destroy()
+                        if (recognizer === r) recognizer = null
+                        if (!done && !isFinishing) listen(preferOffline = false)
+                    }
+                    return
+                }
                 val text = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не расслышал"
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                        "Нет интернета. Скачайте русский язык для офлайн-распознавания"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, 11 ->
+                        if (offlineUnavailable) "Нет интернета, а русский офлайн-пакет не скачан" else "Нет интернета"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет доступа к микрофону"
+                    SpeechRecognizer.ERROR_AUDIO -> "Микрофон занят другим приложением"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY, 10 -> "Распознавание занято, попробуйте ещё раз"
+                    ERROR_LANGUAGE_UNAVAILABLE, ERROR_LANGUAGE_NOT_SUPPORTED ->
+                        "Русский язык недоступен. Обновите приложение Google и скачайте русский для голосового ввода"
                     else -> "Ошибка распознавания ($error)"
                 }
                 showMessage(text)
@@ -159,10 +188,27 @@ class VoiceActivity : Activity() {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         status.text = "Слушаю…"
         r.startListening(intent)
+    }
+
+    /** Android 13+: ask the on-device recognizer to download the Russian model in the background (once per process). */
+    private fun requestOfflineDownload() {
+        if (android.os.Build.VERSION.SDK_INT < 33 || downloader != null) return
+        try {
+            if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) return
+            val d = SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            downloader = d
+            d.triggerModelDownload(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU"),
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "Offline model download not available", e)
+        }
     }
 
     private fun onPhrase(candidates: List<String>) {
@@ -179,6 +225,15 @@ class VoiceActivity : Activity() {
         } catch (e: Exception) {
             Log.w(TAG, "Command failed", e)
             VoiceCommands.Result("Не получилось выполнить команду")
+        }
+        result.launch?.let { pkg ->
+            // Close the prompt first, then open the app: otherwise closing our task can bring the launcher back.
+            status.text = "Открываю…"
+            mic.ok = true
+            SystemActions.launchFromVoice(this, pkg)
+            finishAndRemoveTask()
+            overridePendingTransition(0, 0)
+            return
         }
         val reply = result.reply
         if (reply == null) {

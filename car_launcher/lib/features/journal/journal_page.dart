@@ -10,6 +10,8 @@ import '../../core/theme.dart';
 import '../../core/widgets/panel.dart';
 import '../home/home_cards.dart';
 
+part 'trip_details.dart';
+
 const _tabular = AppText.tabular;
 const _months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
@@ -21,6 +23,16 @@ String _duration(double seconds) {
 }
 
 String _sum(double v) => '${formatKm(v)} сум';
+
+/// Price per liter at [t]: the last refuel with a price before it, else the current price setting.
+/// Trip cost = computed liters · price.
+double priceAt(DateTime t, List<FuelEntry> fuel, double fallback) {
+  FuelEntry? best;
+  for (final f in fuel) {
+    if (f.price > 0 && !f.ts.isAfter(t) && (best == null || f.ts.isAfter(best.ts))) best = f;
+  }
+  return best?.price ?? fallback;
+}
 
 /// Selected journal tab; home cards set it before switching to the journal page.
 final journalTab = ValueNotifier<int>(0);
@@ -166,14 +178,25 @@ class _MileageTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final log = ref.watch(liveLogProvider);
-    return _Loader<List<DailyEntry>>(
-      load: () => LogApi.dailyList(30),
-      builder: (context, days, reload) {
+    return _Loader<(List<DailyEntry>, List<FuelEntry>, CarSettings)>(
+      load: () async => (await LogApi.dailyList(31), await LogApi.fuelList(), await LogApi.settings()),
+      builder: (context, data, reload) {
+        final (days, fuel, settings) = data;
         final now = DateTime.now();
         final today = DateTime(now.year, now.month, now.day);
         double since(DateTime from) => days.where((d) => !d.day.isBefore(from)).fold(0.0, (a, d) => a + d.km);
-        final week = since(today.subtract(Duration(days: today.weekday - 1)));
-        final month = since(DateTime(now.year, now.month));
+        // Fuel cost per day = computed liters · price of the last refuel before that day
+        double costSince(DateTime from) => days
+            .where((d) => !d.day.isBefore(from))
+            .fold(0.0, (a, d) => a + d.liters * priceAt(d.day.add(const Duration(hours: 23)), fuel, settings.fuelPrice));
+        String? costCaption(DateTime from) {
+          final c = costSince(from);
+          return c > 0 ? '≈ ${_sum(c)}' : null;
+        }
+        final weekStart = today.subtract(Duration(days: today.weekday - 1));
+        final monthStart = DateTime(now.year, now.month);
+        final week = since(weekStart);
+        final month = since(monthStart);
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -206,6 +229,7 @@ class _MileageTab extends ConsumerWidget {
                     child: InfoCard(
                       label: 'СЕГОДНЯ',
                       icon: Icons.today_rounded,
+                      caption: costCaption(today),
                       child: ValueUnit(value: (log.todayKm ?? 0).toStringAsFixed(1), unit: 'км'),
                     ),
                   ),
@@ -215,6 +239,7 @@ class _MileageTab extends ConsumerWidget {
                     child: InfoCard(
                       label: 'НЕДЕЛЯ',
                       icon: Icons.date_range_rounded,
+                      caption: costCaption(weekStart),
                       child: ValueUnit(value: week.toStringAsFixed(0), unit: 'км'),
                     ),
                   ),
@@ -224,6 +249,7 @@ class _MileageTab extends ConsumerWidget {
                     child: InfoCard(
                       label: 'МЕСЯЦ',
                       icon: Icons.calendar_month_rounded,
+                      caption: costCaption(monthStart),
                       child: ValueUnit(value: month.toStringAsFixed(0), unit: 'км'),
                     ),
                   ),
@@ -330,9 +356,11 @@ class _TripsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _Loader<List<TripEntry>>(
-      load: () => LogApi.tripList(100),
-      builder: (context, trips, _) {
+    return _Loader<(List<TripEntry>, List<FuelEntry>, CarSettings)>(
+      load: () async => (await LogApi.tripList(100), await LogApi.fuelList(), await LogApi.settings()),
+      builder: (context, data, _) {
+        final (all, fuel, settings) = data;
+        final trips = [for (final t in all) if (t.km >= 0.1) t];
         if (trips.isEmpty) return const _Empty('Поездок пока нет. Поездка = от включения до выключения зажигания.');
         return ListView.separated(
           itemCount: trips.length,
@@ -342,7 +370,12 @@ class _TripsTab extends StatelessWidget {
             final hours = t.end.difference(t.start).inSeconds / 3600;
             final avg = hours > 0 ? t.km / hours : 0.0;
             final per100 = t.km > 1 ? t.liters * 100 / t.km : null;
-            return Panel(
+            final price = priceAt(t.start, fuel, settings.fuelPrice);
+            final cost = price > 0 && t.liters > 0 ? t.liters * price : null;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => showTripDetails(context, t, price),
+              child: Panel(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
               child: Row(
                 children: [
@@ -364,7 +397,10 @@ class _TripsTab extends StatelessWidget {
                   _Stat(value: avg.toStringAsFixed(0), unit: 'км/ч ср.'),
                   _Stat(value: t.maxSpeed.toStringAsFixed(0), unit: 'км/ч макс'),
                   _Stat(value: per100 == null ? '—' : per100.toStringAsFixed(1), unit: 'л/100км'),
+                  _Stat(value: cost == null ? '—' : formatKm(cost), unit: 'сум'),
+                  const Icon(Icons.chevron_right_rounded, color: AppColors.textTertiary),
                 ],
+              ),
               ),
             );
           },
@@ -813,12 +849,17 @@ class _ServiceTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return _Loader<List<ServiceEntry>>(
-      load: LogApi.serviceList,
-      builder: (context, items, reload) => ListView.separated(
-        itemCount: items.length + 1,
+    return _Loader<(List<ServiceEntry>, OilTopUps)>(
+      load: () async => (await LogApi.serviceList(), await LogApi.oilTopUps()),
+      builder: (context, data, reload) {
+        final (items, oil) = data;
+        return ListView.separated(
+        itemCount: items.length + 2,
         separatorBuilder: (_, __) => const SizedBox(height: 10),
         itemBuilder: (context, i) {
+          // Oil consumption card right after the oil change item
+          if (i == 1) return _OilTopUpPanel(oil: oil, reload: reload);
+          if (i > 1) i--;
           if (i == items.length) {
             return const Padding(
               padding: EdgeInsets.all(8),
@@ -908,6 +949,110 @@ class _ServiceTab extends ConsumerWidget {
             ),
           );
         },
+      );
+      },
+    );
+  }
+}
+
+/// Oil top-ups since the last change; consumption vs the owner's manual norm (up to 0.6 L / 1000 km):
+///   per1000 = Σ liters / km since change · 1000
+class _OilTopUpPanel extends StatelessWidget {
+  const _OilTopUpPanel({required this.oil, required this.reload});
+
+  final OilTopUps oil;
+  final VoidCallback reload;
+
+  @override
+  Widget build(BuildContext context) {
+    final per1000 = oil.per1000;
+    final high = per1000 != null && per1000 > oil.norm;
+    final color = per1000 == null
+        ? AppColors.textPrimary
+        : high
+            ? AppColors.error
+            : per1000 > oil.norm * 0.7
+                ? AppColors.warning
+                : AppColors.ok;
+    final detail = oil.km == null
+        ? 'Отметьте замену масла — расход считается от неё'
+        : oil.list.isEmpty
+            ? 'Доливов не было за ${formatKm(oil.km!)} км после замены'
+            : '${oil.liters.toStringAsFixed(2)} л за ${formatKm(oil.km!)} км · ${oil.list.length} долив.'
+                '${per1000 == null ? ' · расход покажется после 500 км' : ''}';
+
+    return Panel(
+      glow: high ? AppColors.error : null,
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Долив масла', style: TextStyle(fontSize: 21, color: AppColors.textPrimary)),
+                const SizedBox(height: 4),
+                Text(detail, style: const TextStyle(fontSize: 15, color: AppColors.textSecondary)),
+                if (high) ...[
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Выше нормы: проверьте течи, маслосъёмные колпачки/кольца, вентиляцию картера',
+                    style: TextStyle(fontSize: 15, color: AppColors.error),
+                  ),
+                ],
+                if (oil.list.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final t in oil.list.reversed.take(6))
+                        InputChip(
+                          label: Text('${_date(t.ts)} · ${t.liters.toStringAsFixed(2)} л', style: const TextStyle(fontSize: 14)),
+                          onDeleted: () async {
+                            if (await _confirm(context, 'Удалить долив ${t.liters.toStringAsFixed(2)} л от ${_date(t.ts)}?')) {
+                              await LogApi.deleteOilTopUp(t.ts);
+                              reload();
+                            }
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 24),
+          SizedBox(
+            width: 170,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  per1000 == null ? '—' : '${per1000.toStringAsFixed(2)} л',
+                  style: TextStyle(fontSize: 24, color: color, fontFeatures: _tabular),
+                ),
+                Text(
+                  'на 1000 км · норма до ${oil.norm.toStringAsFixed(1)}',
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(fontSize: 15, color: AppColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 16),
+          OutlinedButton(
+            onPressed: () async {
+              final liters = await askNumber(context, 'Сколько масла долили, л?');
+              if (liters != null && liters > 0 && liters < 4) {
+                await LogApi.addOilTopUp(liters);
+                reload();
+              }
+            },
+            style: OutlinedButton.styleFrom(minimumSize: const Size(140, 56)),
+            child: const Text('Долил', style: TextStyle(fontSize: 18)),
+          ),
+        ],
       ),
     );
   }
