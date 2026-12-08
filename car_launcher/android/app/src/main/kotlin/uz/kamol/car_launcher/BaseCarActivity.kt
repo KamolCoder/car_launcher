@@ -339,6 +339,10 @@ abstract class BaseCarActivity : FlutterActivity() {
                         lat != null && lon != null && SystemActions.openRoute(ctx, lat, lon, call.argument<String>("name")),
                     )
                 }
+                "openSearch" -> {
+                    val query = call.argument<String>("query")
+                    result.success(query != null && SystemActions.openSearch(ctx, query))
+                }
                 "exitSplit" -> {
                     SystemActions.exitSplit(ctx)
                     result.success(null)

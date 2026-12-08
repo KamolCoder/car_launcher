@@ -289,7 +289,7 @@ class _HomeStripTile extends ConsumerWidget {
           row(Icons.access_time_filled_rounded, 'Время намаза', 'Ближайший намаз и сколько осталось. Нажатие — все времена на сегодня',
               s?.prayerShow ?? true, 'prayerShow'),
           const Divider(height: 20, color: AppColors.glassBorder),
-          row(Icons.mosque_rounded, 'Ближайшая мечеть', 'Расстояние по прямой, нажатие — маршрут в Яндекс Навигаторе',
+          row(Icons.mosque_rounded, 'Мечеть', 'Расстояние по прямой до ближайшей, нажатие — поиск мечетей в Яндекс Навигаторе',
               s?.mosqueShow ?? true, 'mosqueShow'),
           const Divider(height: 20, color: AppColors.glassBorder),
           row(Icons.local_gas_station_rounded, 'Заправка при низком уровне топлива',
@@ -622,7 +622,7 @@ class _VoiceTileState extends State<_VoiceTile> {
             ),
           const SizedBox(height: 8),
           const Text(
-            'Команды: «следующий трек», «назад», «пауза», «играй», «включи ютуб», «навигатор», '
+            'Команды: «следующий трек», «назад», «пауза», «играй», «включи ютуб», «навигатор», «мечеть», '
             '«приборы», «состояние», «сколько до ТО», «какой расход», «температура», «запас хода», «ошибки».\n'
             'Без интернета: приложение Google → Настройки → Голос → '
             'Распознавание речи офлайн → скачать «Русский».',

@@ -42,7 +42,7 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
-        <!-- Route to the nearest mosque / fuel station when Yandex Navigator is missing -->
+        <!-- Mosque search / route to a fuel station when Yandex Navigator is missing -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="geo" />
