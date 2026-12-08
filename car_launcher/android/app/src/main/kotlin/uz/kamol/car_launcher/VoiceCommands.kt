@@ -51,6 +51,11 @@ object VoiceCommands {
         // ---- apps
         when {
             isYoutube(t) -> return launch(a, AppPackages.YOUTUBE, "YouTube")
+            // Before "навигатор / маршрут": "маршрут до мечети" is a search, not just the app
+            has(t, "мечет", "мечит", "намазхон", "масжид", "масджид") -> {
+                val ok = SystemActions.openSearch(a, "мечеть")
+                return Result(if (ok) null else "Не удалось открыть навигатор")
+            }
             has(t, "навигатор", "маршрут", "навигац", "карт") -> {
                 val ok = SystemActions.openSplit(a, AppPackages.YANDEX_NAVIGATOR)
                 return Result(if (ok) null else "Яндекс Навигатор не установлен")

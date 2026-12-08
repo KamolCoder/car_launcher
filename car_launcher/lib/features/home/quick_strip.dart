@@ -80,19 +80,18 @@ class _QuickStripState extends ConsumerState<QuickStrip> {
       }
     }
 
-    // Mosque icon + "1.2 км" -> route in Yandex Navigator. Hidden until a mosque is found within 5 km.
+    // Mosque -> search "мечеть" in Yandex Navigator (its list has more mosques than OSM and road
+    // distances). The straight-line distance to the nearest OSM mosque is shown when known.
     _ChipSpec? mosque;
     if (settings.mosqueShow) {
       final n = ref
           .watch(nearestProvider(PlaceKind.mosque))
           .when(data: (n) => n, loading: () => null, error: (_, __) => null);
-      if (n != null) {
-        mosque = _ChipSpec(
-          icon: Icons.mosque_rounded,
-          title: formatDistance(n.meters),
-          onTap: () => _route(context, n, 'Мечеть'),
-        );
-      }
+      mosque = _ChipSpec(
+        icon: Icons.mosque_rounded,
+        title: n == null ? null : formatDistance(n.meters),
+        onTap: () => _search(context, 'мечеть'),
+      );
     }
 
     // Low fuel: fuel icon + "15 %  0.8 км" (amber, red below 10 %) -> route to the nearest petrol station.
@@ -462,6 +461,22 @@ void _showPrayerDay(BuildContext context, double lat, double lon) {
   );
 }
 
+Future<void> _search(BuildContext context, String query) async {
+  final ok = await NativeBridge.openSearch(query);
+  if (!ok && context.mounted) _navigatorFailed(context);
+}
+
+void _navigatorFailed(BuildContext context) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text(
+        'Не удалось открыть навигатор',
+        style: TextStyle(fontSize: 20),
+      ),
+    ),
+  );
+}
+
 Future<void> _route(
   BuildContext context,
   NearestPlace n,
@@ -472,14 +487,5 @@ Future<void> _route(
     n.place.lon,
     n.place.name ?? fallbackName,
   );
-  if (!ok && context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Не удалось открыть навигатор',
-          style: TextStyle(fontSize: 20),
-        ),
-      ),
-    );
-  }
+  if (!ok && context.mounted) _navigatorFailed(context);
 }

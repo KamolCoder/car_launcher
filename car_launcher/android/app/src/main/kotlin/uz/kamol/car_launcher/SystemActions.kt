@@ -102,10 +102,34 @@ object SystemActions {
         return if (geo.resolveActivity(pm) != null) geo else null
     }
 
+    /**
+     * Search on the map in Yandex Navigator (yandexnavi://map_search: list of places with road distances),
+     * or any map app via geo:0,0?q= when Navigator is missing. Null when nothing can handle it.
+     */
+    fun searchIntent(context: Context, query: String): Intent? {
+        val pm = context.packageManager
+        val text = Uri.encode(query)
+        val navi = Intent(Intent.ACTION_VIEW, Uri.parse("yandexnavi://map_search?text=$text"))
+            .setPackage(AppPackages.YANDEX_NAVIGATOR)
+        if (navi.resolveActivity(pm) != null) return navi
+        val geo = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$text"))
+        return if (geo.resolveActivity(pm) != null) geo else null
+    }
+
     /** Builds the route in split screen next to the dashboard, like the dock's Navigator button. */
     fun openRoute(activity: Activity, lat: Double, lon: Double, name: String?): Boolean {
         val intent = routeIntent(activity, lat, lon, name) ?: return false
-        return if (activity is DashboardActivity) {
+        return openNextToDashboard(activity, intent)
+    }
+
+    /** Map search ("мечеть") in split screen next to the dashboard. */
+    fun openSearch(activity: Activity, query: String): Boolean {
+        val intent = searchIntent(activity, query) ?: return false
+        return openNextToDashboard(activity, intent)
+    }
+
+    private fun openNextToDashboard(activity: Activity, intent: Intent): Boolean =
+        if (activity is DashboardActivity) {
             launchAdjacent(activity, intent)
         } else {
             try {
@@ -116,7 +140,6 @@ object SystemActions {
                 false
             }
         }
-    }
 
     /** Back to the full-screen home launcher; the other app stays in recents. */
     fun exitSplit(activity: Activity) {

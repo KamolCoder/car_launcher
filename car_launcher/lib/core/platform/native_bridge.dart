@@ -880,6 +880,10 @@ class NativeBridge {
   static Future<bool> openRoute(double lat, double lon, String? name) async =>
       await _system.invokeMethod<bool>('openRoute', {'lat': lat, 'lon': lon, 'name': name}) ?? false;
 
+  /// Map search (e.g. "мечеть") in Yandex Navigator (split screen), or any map app when Navigator is missing.
+  static Future<bool> openSearch(String query) async =>
+      await _system.invokeMethod<bool>('openSearch', {'query': query}) ?? false;
+
   static Future<bool> openDialer() => _bool('openDialer');
 
   /// Launchable apps on the tablet: [{package, label}], sorted by name.

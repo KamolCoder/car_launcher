@@ -123,6 +123,7 @@ toggle in Настройки). Tap → `VoiceActivity` (translucent, own task) �
 
 - Questions: ТО / масло, расход, температура, напряжение, запас хода / бензин, пробег, ошибки, время.
 - Apps: ютуб, навигатор / карты (Yandex Navigator, split screen), открой музыку.
+- «Мечеть» / «где мечеть»: search «мечеть» in Yandex Navigator (split screen), same as tapping the mosque chip.
 - Pages: главная, авто, приборы, состояние, журнал (event channel `car_launcher/voice`).
 - Media: следующий / дальше / переключи, назад / предыдущий, пауза / стоп, играй / продолжи / включи музыку.
 
