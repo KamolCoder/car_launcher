@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/config.dart';
 import 'core/theme.dart';
 import 'features/home/home_screen.dart';
 
@@ -12,16 +13,16 @@ Future<void> main() async {
     DeviceOrientation.landscapeRight,
   ]);
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-  runApp(const ProviderScope(child: CarLauncherApp()));
+  runApp(const ProviderScope(child: IncarApp()));
 }
 
-class CarLauncherApp extends StatelessWidget {
-  const CarLauncherApp({super.key});
+class IncarApp extends StatelessWidget {
+  const IncarApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Car Launcher',
+      title: AppConfig.appTitle,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark,
       home: const HomeScreen(),

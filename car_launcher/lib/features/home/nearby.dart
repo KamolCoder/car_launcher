@@ -108,7 +108,7 @@ class NearbyService {
       ..connectionTimeout = const Duration(seconds: 10);
     try {
       final request = await client.getUrl(uri);
-      request.headers.set(HttpHeaders.userAgentHeader, 'car-launcher/1.0');
+      request.headers.set(HttpHeaders.userAgentHeader, 'incar/1.0');
       final response = await request.close().timeout(
         const Duration(seconds: 40),
       );

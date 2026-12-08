@@ -1,4 +1,4 @@
-# Car Launcher
+# Incar
 
 Car head-unit launcher for Galaxy Tab S9: Yandex Music control via MediaSession, GPS speed, clock, dock,
 autostart on ignition (charger connected).
@@ -8,7 +8,7 @@ autostart on ignition (charger connected).
 ```bash
 flutter create --org uz.kamol --platforms android car_launcher
 cd car_launcher
-flutter pub add flutter_riverpod geolocator
+flutter pub add flutter_riverpod geolocator qr_flutter
 ```
 
 Copy from this archive over the generated project:
@@ -17,6 +17,8 @@ Copy from this archive over the generated project:
 - `android/app/src/main/AndroidManifest.xml`
 - `android/app/src/main/kotlin/uz/kamol/car_launcher/*.kt` (replaces generated `MainActivity.kt`)
 - `android/app/src/main/res/xml/*.xml` (device admin policy)
+- `android/app/src/main/res/mipmap-*`, `res/values/ic_launcher_background.xml` — Incar icon (replaces the Flutter one;
+  regenerate from `tool/logo/mark.svg` with `node tool/logo/gen.js`)
 
 In `android/app/build.gradle.kts` set:
 
@@ -125,3 +127,18 @@ toggle in Настройки). Tap → `VoiceActivity` (translucent, own task) �
 - Media: следующий / дальше / переключи, назад / предыдущий, пауза / стоп, играй / продолжи / включи музыку.
 
 Offline Russian: Google app → Settings → Voice → Offline speech recognition → Russian.
+
+## Telegram reports
+
+«Состояние» → ✈ sends the diagnostic report (index, trouble codes with descriptions, freeze frame, readings out of
+norm) to Telegram through one shared bot. Telegram is not needed on the tablet:
+
+1. ✈ (or Settings → Telegram → «Подключить») shows a QR code `t.me/<bot>?start=<code>` (valid 10 min).
+2. Scan it with the phone camera → Telegram opens the bot → **Start**.
+3. The tablet polls the server every 2 s and closes the dialog when the chat is linked; the report is sent.
+
+Unlink: Settings → Telegram → «Отключить», or `/stop` in the bot.
+
+Backend: Cloudflare Worker + D1 in `server/telegram` (deploy steps in its README). The bot token lives only in the
+Worker; the tablet stores a device token (`tg_token` in prefs). Set the Worker URL in `AppConfig.telegramApi`
+or build with `--dart-define=TG_API=https://incar-bot.<account>.workers.dev`.

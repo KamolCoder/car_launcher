@@ -1,0 +1,21 @@
+<!-- Incar mark: speedometer arc around a lowercase "i" whose stem is the needle. 100x100 viewBox, transparent. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="arc" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#2E8BC0"/>
+      <stop offset="1" stop-color="#7FD8FF"/>
+    </linearGradient>
+  </defs>
+  <!-- 270° arc, gap at the bottom: r=38, centre (50,52) -->
+  <path d="M 23.13 78.87 A 38 38 0 1 1 76.87 78.87" fill="none" stroke="url(#arc)" stroke-width="8" stroke-linecap="round"/>
+  <!-- ticks -->
+  <g stroke="#4FC3F7" stroke-width="3" stroke-linecap="round" opacity="0.55">
+    <line x1="22" y1="52" x2="27" y2="52"/>
+    <line x1="30.2" y1="32.2" x2="33.7" y2="35.7"/>
+    <line x1="69.8" y1="32.2" x2="66.3" y2="35.7"/>
+    <line x1="78" y1="52" x2="73" y2="52"/>
+  </g>
+  <!-- the "i": dot + stem -->
+  <circle cx="50" cy="31" r="6.2" fill="#F2F4F8"/>
+  <rect x="44.3" y="42" width="11.4" height="34" rx="5.7" fill="#F2F4F8"/>
+</svg>

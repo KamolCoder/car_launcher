@@ -5,6 +5,12 @@ class AppConfig {
   static const yandexNavigator = 'ru.yandex.yandexnavi';
   static const youtube = 'com.google.android.youtube';
 
+  static const appTitle = 'Incar';
+
+  /// Incar Telegram bridge (Cloudflare Worker, see server/telegram/README.md).
+  /// Override at build time: flutter run --dart-define=TG_API=https://...
+  static const telegramApi = String.fromEnvironment('TG_API', defaultValue: 'https://incar-bot.example.workers.dev');
+
   // --- Chevrolet Spark (UzAuto), owner's manual, section 11 "Technical data" ---
   // Displacement / VE / fuel formula live in Kotlin (CarSpec, TripRecorder settings).
 
