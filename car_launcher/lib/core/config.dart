@@ -7,6 +7,16 @@ class AppConfig {
 
   static const appTitle = 'Incar';
 
+  /// Set by the CI build (build-apk.yml): run number, short commit, date. Empty in local builds.
+  static const buildNumber = String.fromEnvironment('BUILD_NUMBER');
+  static const buildSha = String.fromEnvironment('BUILD_SHA');
+  static const buildDate = String.fromEnvironment('BUILD_DATE');
+
+  /// "сборка 42 · 3cb0894 · 2026-12-15" or "локальная сборка".
+  static String get buildLabel => buildNumber.isEmpty
+      ? 'локальная сборка'
+      : ['сборка $buildNumber', if (buildSha.isNotEmpty) buildSha, if (buildDate.isNotEmpty) buildDate].join(' · ');
+
   /// Incar Telegram bridge (Cloudflare Worker, see server/telegram/README.md).
   /// Override at build time: flutter run --dart-define=TG_API=https://...
   static const telegramApi = String.fromEnvironment('TG_API', defaultValue: 'https://incar-bot.xperiaray367.workers.dev');

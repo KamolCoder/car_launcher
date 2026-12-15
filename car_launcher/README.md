@@ -114,9 +114,17 @@ Status bar: Wi-Fi icon (phone hotspot) when online, amber when connected without
 
 - `EventLog.kt`: ring buffer (300) of OBD drops, service restarts, crashes (uncaught exceptions),
   battery alarms. The same message within 10 min only bumps a counter. Settings → «Журнал событий».
+- Battery trend (Состояние): cranking dip margin over its temperature norm, first 3 vs last 3 starts
+  (≥ 6 starts, ≥ 14 days): drop ≥ 0.3 V warn, ≥ 0.6 V bad. Voltage before the start after ≥ 6 h parked:
+  < 12.3 V warn, < 12.1 V bad (leak while parked or undercharged).
 - `Watchdog.kt`: inexact alarm every ~15 min restarts `CarModeService` if the system killed it.
 - OBD speed (`SpeedGuard`): median of the last 3 readings + rate clamp (+15 / −40 km/h per second),
   so a garbled frame never shows as a jump.
+
+## Checks and version
+
+- `.github/workflows/check.yml`: `flutter analyze` + unit tests (`test/`) on every push and PR.
+- APK build passes the run number, commit and date (`--dart-define`), shown in Settings next to the title.
 
 ## Состояние авто (car health)
 
@@ -152,7 +160,8 @@ Mic button in the dock; optional draggable floating mic over other apps (off by 
 toggle in Настройки). Tap → `VoiceActivity` (translucent, own task) → Android `SpeechRecognizer`
 (ru-RU, offline preferred) → `VoiceCommands.kt` → TextToSpeech reply.
 
-- Questions: ТО / масло, расход, температура, напряжение, запас хода / бензин, пробег, ошибки, время.
+- Questions: ТО / масло, расход, температура, напряжение (engine off: charge % by the resting table), запас хода /
+  бензин, пробег, ошибки, время, «можно ехать?» / «прогрелся?» (< 40 °C wait, 40–70 °C drive gently).
 - Apps: ютуб, навигатор / карты (Yandex Navigator, split screen), открой музыку.
 - «Мечеть» / «где мечеть»: search «мечеть» in Yandex Navigator (split screen), same as tapping the mosque chip.
 - Pages: главная, авто, приборы, состояние, журнал (event channel `car_launcher/voice`).
@@ -170,6 +179,11 @@ norm) to Telegram through one shared bot. Telegram is not needed on the tablet:
 3. The tablet polls the server every 2 s and closes the dialog when the chat is linked; the report is sent.
 
 Unlink: Settings → Telegram → «Отключить», or `/stop` in the bot.
+
+- Offline: `TelegramApi.sendOrQueue` keeps the message (up to 30, 3 days) and sends it with a «sent late» note
+  when the internet comes back (`BackgroundJobs`, main launcher only).
+- Monthly report, once at the first chance in a new month: km, hours, liters, L/100, fuel cost
+  (Σ day liters · price of the last refuel before it), cost per km, refuels; Δ% vs the month before.
 
 Backend: Cloudflare Worker + D1 in `server/telegram` (deploy steps in its README). The bot token lives only in the
 Worker; the tablet stores a device token (`tg_token` in prefs). Set the Worker URL in `AppConfig.telegramApi`

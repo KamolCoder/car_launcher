@@ -179,6 +179,8 @@ object TripRecorder {
         "fuelLowPct" to prefs.getInt("fuel_low_pct", 20),
         "tgToken" to prefs.getString("tg_token", null),
         "tgName" to prefs.getString("tg_name", null),
+        "tgQueue" to prefs.getString("tg_queue", null),
+        "tgMonthly" to prefs.getString("tg_monthly", null),
     ) + BatteryGuard.settings()
 
     private val mergeMinutes: Int
@@ -210,6 +212,8 @@ object TripRecorder {
             // Telegram bridge: device token from the Worker and the linked chat name; null removes.
             "tgToken" -> if (value == null) e.remove("tg_token") else e.putString("tg_token", value as String)
             "tgName" -> if (value == null) e.remove("tg_name") else e.putString("tg_name", value as String)
+            "tgQueue" -> if (value == null) e.remove("tg_queue") else e.putString("tg_queue", value as String)
+            "tgMonthly" -> e.putString("tg_monthly", value as String)
         }
         e.apply()
     }

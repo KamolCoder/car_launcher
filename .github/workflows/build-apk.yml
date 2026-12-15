@@ -103,7 +103,11 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          flutter build apk --release
+          # Version shown in Settings: build number = run number, commit, date
+          flutter build apk --release --build-number=${{ github.run_number }} \
+            --dart-define=BUILD_NUMBER=${{ github.run_number }} \
+            --dart-define=BUILD_SHA=${GITHUB_SHA::7} \
+            --dart-define=BUILD_DATE=$(date -u +%Y-%m-%d)
           "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep -i "SHA-256" | head -1 || true
 
       - uses: actions/upload-artifact@v4

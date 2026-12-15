@@ -352,6 +352,24 @@ class EcoData {
       );
 }
 
+/// Lowest voltage of one engine start and the coolant temperature then.
+class CrankPoint {
+  const CrankPoint(this.ts, this.volts, this.coolant);
+
+  final DateTime ts;
+  final double volts;
+  final double? coolant;
+}
+
+/// Battery voltage before the start after a long park ([hours]).
+class ParkPoint {
+  const ParkPoint(this.ts, this.volts, this.hours);
+
+  final DateTime ts;
+  final double volts;
+  final double hours;
+}
+
 /// See HealthMonitor.snapshot(). Idle values are averages over the last warm-idle minute.
 class HealthData {
   const HealthData({
@@ -369,6 +387,8 @@ class HealthData {
     this.crankV,
     this.crankCoolant,
     this.crankAt,
+    this.crankHistory = const [],
+    this.parkHistory = const [],
     this.baseline = const {},
     this.baselineAt,
     this.baselineProgress,
@@ -393,6 +413,12 @@ class HealthData {
   final double? crankV;
   final double? crankCoolant;
   final DateTime? crankAt;
+
+  /// Cranking dips of the last starts, oldest first (up to 40).
+  final List<CrankPoint> crankHistory;
+
+  /// Voltage just before the start after a park of 6 h and more, oldest first.
+  final List<ParkPoint> parkHistory;
 
   /// Personal warm-idle norm: key (as in [idle]) -> (mean, sd).
   final Map<String, (double, double)> baseline;
@@ -421,6 +447,22 @@ class HealthData {
         crankAt: (m['crank'] as Map?)?['ts'] == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(((m['crank'] as Map)['ts'] as num).toInt()),
+        crankHistory: [
+          for (final e in (m['crankHistory'] as List?) ?? const [])
+            CrankPoint(
+              DateTime.fromMillisecondsSinceEpoch(((e as Map)['ts'] as num).toInt()),
+              (e['v'] as num).toDouble(),
+              _d(e['t']),
+            ),
+        ],
+        parkHistory: [
+          for (final e in (m['parkHistory'] as List?) ?? const [])
+            ParkPoint(
+              DateTime.fromMillisecondsSinceEpoch(((e as Map)['ts'] as num).toInt()),
+              (e['v'] as num).toDouble(),
+              (e['h'] as num).toDouble(),
+            ),
+        ],
         baseline: {
           for (final e in ((m['baseline'] as Map?) ?? const {}).entries)
             e.key as String: (((e.value as List)[0] as num).toDouble(), ((e.value as List)[1] as num).toDouble()),
@@ -749,6 +791,12 @@ class CarSettings {
   /// Linked Telegram chat ("@user"), null = not linked.
   String? get tgName => m['tgName'] as String?;
 
+  /// Telegram messages waiting for the internet (JSON list, see TelegramApi.sendOrQueue).
+  String? get tgQueue => m['tgQueue'] as String?;
+
+  /// Last month ("YYYY-MM") whose Telegram report was sent.
+  String? get tgMonthly => m['tgMonthly'] as String?;
+
   // Parking battery guard (BatteryGuard.kt)
   bool get batEnabled => m['batEnabled'] as bool? ?? true;
 
@@ -763,6 +811,18 @@ class CarSettings {
 }
 
 /// Logbook calls (TripRecorder.kt via car_launcher/log).
+/// One entry of EventLog.kt: the same message within 10 min is merged ([count]).
+class EventEntry {
+  const EventEntry({required this.ts, required this.tag, required this.message, required this.count});
+
+  final DateTime ts;
+
+  /// obd, service, crash, battery, app, telegram
+  final String tag;
+  final String message;
+  final int count;
+}
+
 class LogApi {
   LogApi._();
 
@@ -789,6 +849,28 @@ class LogApi {
 
   static Future<void> deleteOilTopUp(DateTime ts) =>
       _ch.invokeMethod('deleteOilTopUp', {'ts': ts.millisecondsSinceEpoch});
+
+  /// EventLog.kt, newest first.
+  static Future<List<EventEntry>> events() async => [
+        for (final m in await _list('events'))
+          EventEntry(
+            ts: _ts(m['ts']),
+            tag: m['tag'] as String? ?? '',
+            message: m['msg'] as String? ?? '',
+            count: (m['count'] as num?)?.toInt() ?? 1,
+          ),
+      ];
+
+  static Future<void> clearEvents() => _ch.invokeMethod('clearEvents');
+
+  /// Errors on the Flutter side go to the same log (fire and forget).
+  static Future<void> logEvent(String tag, String message) async {
+    try {
+      await _ch.invokeMethod('logEvent', {'tag': tag, 'msg': message});
+    } catch (_) {
+      // Logging must never throw
+    }
+  }
 
   /// Collect a new personal warm-idle norm over the next 10 warm-idle minutes.
   static Future<void> baselineStart() => _ch.invokeMethod('baselineStart');

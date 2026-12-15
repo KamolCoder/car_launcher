@@ -28,9 +28,12 @@ class TelegramStatus {
 }
 
 class TelegramException implements Exception {
-  const TelegramException(this.message);
+  const TelegramException(this.message, {this.retry = false});
 
   final String message;
+
+  /// Network trouble or rate limit: worth sending again later (see [TelegramApi.sendOrQueue]).
+  final bool retry;
 
   @override
   String toString() => message;
@@ -78,7 +81,90 @@ class TelegramApi {
     if (code == 200) return;
     if (code == 401 || (code == 409 && body['error'] == 'blocked')) await _forget();
     if (code == 409) await LogApi.setSetting('tgName', null);
-    throw TelegramException(_error(body));
+    throw TelegramException(_error(body), retry: code == 429 || code >= 500);
+  }
+
+  static const _queueMax = 30;
+  static const _queueMaxAge = Duration(days: 3);
+  static bool _flushing = false;
+
+  /// Like [send], but offline the message waits in a queue (SharedPreferences) and goes out on the
+  /// next [flushQueue] (the internet came back). Returns true when sent now. Never throws.
+  static Future<bool> sendOrQueue(String html) async {
+    try {
+      await _flushQueueOnce();
+      await send(html);
+      return true;
+    } on TelegramException catch (e) {
+      if (e.retry) await _enqueue(html);
+      return false;
+    } catch (_) {
+      await _enqueue(html);
+      return false;
+    }
+  }
+
+  /// Sends the waiting messages in order; stops at the first network failure. Never throws.
+  static Future<void> flushQueue() async {
+    try {
+      await _flushQueueOnce();
+    } catch (_) {
+      // Next time
+    }
+  }
+
+  static Future<void> _flushQueueOnce() async {
+    if (_flushing) return;
+    _flushing = true;
+    try {
+      var queue = await _loadQueue();
+      while (queue.isNotEmpty) {
+        final item = queue.first;
+        final ts = DateTime.fromMillisecondsSinceEpoch((item['ts'] as num?)?.toInt() ?? 0);
+        final age = DateTime.now().difference(ts);
+        if (age <= _queueMaxAge) {
+          try {
+            // The time it was written, so a late message is not mistaken for a fresh one
+            await send('${item['text']}\n\n<i>⏱ ${_hm(ts)} — отправлено с задержкой (не было интернета)</i>');
+          } on TelegramException catch (e) {
+            if (e.retry) return; // still offline: keep the rest
+            // Not linked / blocked: the message can never go out, drop it
+          }
+        }
+        queue = queue.sublist(1);
+        await _saveQueue(queue);
+      }
+    } finally {
+      _flushing = false;
+    }
+  }
+
+  static String _hm(DateTime t) =>
+      '${t.day.toString().padLeft(2, '0')}.${t.month.toString().padLeft(2, '0')} '
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  static Future<int> queueLength() async => (await _loadQueue()).length;
+
+  static Future<List<Map<String, dynamic>>> _loadQueue() async {
+    final raw = (await LogApi.settings()).tgQueue;
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      return [for (final e in jsonDecode(raw) as List) (e as Map).cast<String, dynamic>()];
+    } on FormatException {
+      return [];
+    }
+  }
+
+  static Future<void> _saveQueue(List<Map<String, dynamic>> queue) =>
+      LogApi.setSetting('tgQueue', queue.isEmpty ? null : jsonEncode(queue));
+
+  static Future<void> _enqueue(String html) async {
+    if (await _token() == null) return;
+    final queue = await _loadQueue();
+    queue.add({'ts': DateTime.now().millisecondsSinceEpoch, 'text': html});
+    final trimmed = queue.length > _queueMax ? queue.sublist(queue.length - _queueMax) : queue;
+    await _saveQueue(trimmed);
+    await LogApi.logEvent('telegram', 'Нет интернета — сообщение в очереди (${trimmed.length})');
   }
 
   static Future<void> unlink() async {
@@ -132,11 +218,11 @@ class TelegramApi {
       }
       return (response.statusCode, data);
     } on SocketException {
-      throw const TelegramException('Нет интернета');
+      throw const TelegramException('Нет интернета', retry: true);
     } on TimeoutException {
-      throw const TelegramException('Сервер не отвечает');
+      throw const TelegramException('Сервер не отвечает', retry: true);
     } on HandshakeException {
-      throw const TelegramException('Нет защищённого соединения с сервером');
+      throw const TelegramException('Нет защищённого соединения с сервером', retry: true);
     } finally {
       client.close(force: true);
     }

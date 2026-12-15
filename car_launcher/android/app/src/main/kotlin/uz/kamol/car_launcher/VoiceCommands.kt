@@ -40,6 +40,7 @@ object VoiceCommands {
         when {
             has(t, "масл", "техобслуж", "обслуживан", " то ", "до то") || t.endsWith(" то") -> return Result(oilReply())
             has(t, "расход") -> return Result(consumptionReply())
+            has(t, "можно ехать", "можно трогаться", "прогрел", "прогрев", "прогрет") -> return Result(warmupReply())
             has(t, "температур", "градус", "охлажд", "антифриз") -> return Result(coolantReply())
             has(t, "напряжен", "аккумулятор", "акб", "зарядк") -> return Result(voltageReply())
             has(t, "запас хода", "бензин", "топлив", "сколько осталось", "сколько хватит", "на сколько хватит") -> return Result(fuelReply())
@@ -148,9 +149,43 @@ object VoiceCommands {
         return "Температура двигателя ${c.toInt()} градусов$tail"
     }
 
+    /**
+     * Engine running: charging norm 13.6-14.6 V. Stopped: resting charge by the usual table
+     * 12.7 V 100 %, 12.4 V 75 %, 12.2 V 50 %, 12.0 V 25 %, 11.8 V 0 % (linear in between).
+     */
     private fun voltageReply(): String {
-        val v = obdValues()?.get("voltage") as? Double ?: return "Нет связи с OBD"
-        return "Напряжение ${v.fmt1()} вольта"
+        val s = ObdManager.snapshot()
+        val values = s["values"] as? Map<*, *> ?: return "Нет связи с OBD"
+        val v = values["voltage"] as? Double ?: return "Нет связи с OBD"
+        val running = (values["rpm"] as? Double ?: 0.0) > 400 || v >= 13.2
+        if (running) {
+            val tail = when {
+                v < 13.4 -> ". Генератор заряжает слабо"
+                v > 14.8 -> ". Перезаряд, проверьте регулятор"
+                else -> ". Зарядка в норме"
+            }
+            return "Напряжение ${v.fmt1()} вольта$tail"
+        }
+        val table = listOf(11.8 to 0, 12.0 to 25, 12.2 to 50, 12.4 to 75, 12.7 to 100)
+        val pct = when {
+            v <= table.first().first -> 0
+            v >= table.last().first -> 100
+            else -> table.zipWithNext().first { (_, b) -> v <= b.first }.let { (a, b) ->
+                (a.second + (v - a.first) / (b.first - a.first) * (b.second - a.second)).toInt()
+            }
+        }
+        val tail = if (pct < 40) ". Заведите двигатель, чтобы не разрядить аккумулятор" else ""
+        return "Аккумулятор ${v.fmt1()} вольта, примерно $pct процентов$tail"
+    }
+
+    /** Cold engine: ~40 °C is enough to drive off gently; full warm-up happens on the move. */
+    private fun warmupReply(): String {
+        val c = obdValues()?.get("coolant") as? Double ?: return "Нет связи с OBD"
+        return when {
+            c < 40 -> "Двигатель ${c.toInt()} градусов. Подождите ещё немного на холостых, потом трогайтесь плавно"
+            c < 70 -> "Можно ехать. Двигатель ${c.toInt()} градусов, до прогрева не крутите выше трёх тысяч оборотов"
+            else -> "Двигатель прогрет, ${c.toInt()} градусов"
+        }
     }
 
     private fun fuelReply(): String {

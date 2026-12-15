@@ -262,6 +262,11 @@ HealthReport evaluateHealth(ObdState obd) {
     ));
   }
 
+  final crankTrend = crankTrendItem(h.crankHistory);
+  if (crankTrend != null) items.add(crankTrend);
+  final park = parkItem(h.parkHistory);
+  if (park != null) items.add(park);
+
   // --- Fuel trims
   final ltft = idle['ltft'] ?? v['ltft'];
   if (ltft != null) {
@@ -536,4 +541,59 @@ String? _trimHint(double trim, HealthStatus st) {
   return trim > 0
       ? 'Смесь бедная (ЭБУ добавляет топливо): подсос воздуха, слабый бензонасос/фильтр, ДАД'
       : 'Смесь богатая (ЭБУ убирает топливо): подтекают форсунки, высокое давление топлива, лямбда-зонд';
+}
+
+/// Battery ageing: the cranking dip relative to its temperature norm, margin = U_min − crankLimitV(t),
+/// so a cold morning does not look like a worn battery. drop = mean(first 3 margins) − mean(last 3).
+/// Needs 6 starts over 14 days. drop >= 0.3 V: warn, >= 0.6 V: bad.
+HealthItem? crankTrendItem(List<CrankPoint> history) {
+  if (history.length < 6) return null;
+  final days = history.last.ts.difference(history.first.ts).inDays;
+  if (days < 14) return null;
+  double margin(CrankPoint p) => p.volts - crankLimitV(p.coolant);
+  double mean(Iterable<CrankPoint> ps) => ps.map(margin).reduce((a, b) => a + b) / ps.length;
+  final drop = mean(history.take(3)) - mean(history.skip(history.length - 3));
+  final st = drop >= 0.6
+      ? HealthStatus.bad
+      : drop >= 0.3
+          ? HealthStatus.warn
+          : HealthStatus.ok;
+  return HealthItem(
+    title: 'Пуск: тренд АКБ',
+    value: drop <= 0.05 ? 'стабильно' : '−${_f(drop, 2)} В за $days дн.',
+    status: st,
+    norm: 'просадка при пуске не растёт (с поправкой на температуру)',
+    hint: switch (st) {
+      HealthStatus.ok => null,
+      HealthStatus.warn => 'АКБ слабеет: проверьте под нагрузкой до холодов',
+      _ => 'АКБ быстро теряет ёмкость: скоро может не завести, готовьте замену',
+    },
+    penalty: switch (st) { HealthStatus.ok => 0, HealthStatus.warn => 4, _ => 8 },
+  );
+}
+
+/// Overnight: the voltage just before the start after a park of 6 h and more (surface charge gone,
+/// ACC load ~−0.1 V). >= 12.3 V ok (~70 %), 12.1–12.3 warn, < 12.1 V bad (~40 %): a current leak while
+/// parked or the battery is not charged by short trips.
+HealthItem? parkItem(List<ParkPoint> history) {
+  if (history.isEmpty) return null;
+  final p = history.last;
+  final st = p.volts >= 12.3
+      ? HealthStatus.ok
+      : p.volts >= 12.1
+          ? HealthStatus.warn
+          : HealthStatus.bad;
+  final hours = p.hours >= 48 ? '${(p.hours / 24).round()} сут' : '${p.hours.round()} ч';
+  return HealthItem(
+    title: 'АКБ после стоянки',
+    value: '${_f(p.volts, 2)} В',
+    status: st,
+    norm: 'не ниже 12.3 В после $hours стоянки',
+    hint: switch (st) {
+      HealthStatus.ok => null,
+      _ => 'Утечка тока на стоянке (сигнализация, магнитола, свет) или АКБ не дозаряжается '
+          'в коротких поездках: замерьте ток утечки (норма до 50 мА), зарядите АКБ',
+    },
+    penalty: switch (st) { HealthStatus.ok => 0, HealthStatus.warn => 4, _ => 8 },
+  );
 }
