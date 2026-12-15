@@ -160,7 +160,8 @@ class AccuAlert {
   bool get active => level > 0;
 }
 
-enum ObdStatus { idle, noPermission, noDevice, connecting, initializing, connected, error }
+/// voltageOnly: the ECU is silent (key in ACC), only the adapter's battery voltage is read.
+enum ObdStatus { idle, noPermission, noDevice, connecting, initializing, connected, voltageOnly, error }
 
 /// ELM327 state from ObdManager.kt.
 class ObdState {
@@ -178,6 +179,7 @@ class ObdState {
     this.health = HealthData.empty,
     this.dtc = DtcState.empty,
     this.eco,
+    this.battery = ParkingBattery.empty,
   });
 
   static const unknown = ObdState(
@@ -219,6 +221,9 @@ class ObdState {
   /// Driving style over the last 20 min (EcoMonitor.kt), null = not enough driving.
   final EcoData? eco;
 
+  /// Battery drain with the engine stopped (BatteryGuard.kt).
+  final ParkingBattery battery;
+
   bool get connected => status == ObdStatus.connected;
 
   static ObdStatus _status(String? s) => switch (s) {
@@ -227,6 +232,7 @@ class ObdState {
         'connecting' => ObdStatus.connecting,
         'initializing' => ObdStatus.initializing,
         'connected' => ObdStatus.connected,
+        'voltage_only' => ObdStatus.voltageOnly,
         'error' => ObdStatus.error,
         _ => ObdStatus.idle,
       };
@@ -250,7 +256,84 @@ class ObdState {
         health: HealthData.fromMap(Map<Object?, Object?>.from((m['health'] as Map?) ?? const {})),
         dtc: DtcState.fromMap(Map<Object?, Object?>.from((m['dtc'] as Map?) ?? const {})),
         eco: m['eco'] == null ? null : EcoData.fromMap(Map<Object?, Object?>.from(m['eco'] as Map)),
+        battery: ParkingBattery.fromMap(Map<Object?, Object?>.from((m['battery'] as Map?) ?? const {})),
       );
+}
+
+enum BatteryLevel { normal, warning, critical }
+
+/// See BatteryGuard.snapshot(): engine stopped, head unit on -> the 12 V battery drains.
+class ParkingBattery {
+  const ParkingBattery({
+    this.enabled = true,
+    this.parked = false,
+    this.level = BatteryLevel.normal,
+    this.voltage,
+    this.percent,
+    this.rate,
+    this.rateLive = false,
+    this.minutesLeft,
+    this.parkedMin,
+    this.learnedRate,
+    this.warnV = 12.1,
+    this.critV = 11.9,
+  });
+
+  static const empty = ParkingBattery();
+
+  final bool enabled;
+
+  /// Engine stopped and fresh voltage samples (OBD connected or voltage-only).
+  final bool parked;
+  final BatteryLevel level;
+
+  /// Median of the last hold window, V.
+  final double? voltage;
+
+  /// ≈ state of charge from the voltage, %.
+  final int? percent;
+
+  /// Discharge rate, V/h (positive = falling): live slope ([rateLive]) or the learned one.
+  final double? rate;
+  final bool rateLive;
+
+  /// Minutes until [critV] at [rate]; null = no estimate (flat voltage or too little data).
+  final double? minutesLeft;
+  final double? parkedMin;
+  final double? learnedRate;
+  final double warnV;
+  final double critV;
+
+  factory ParkingBattery.fromMap(Map<Object?, Object?> m) => ParkingBattery(
+        enabled: m['enabled'] as bool? ?? true,
+        parked: m['parked'] as bool? ?? false,
+        level: switch (m['level']) {
+          'warning' => BatteryLevel.warning,
+          'critical' => BatteryLevel.critical,
+          _ => BatteryLevel.normal,
+        },
+        voltage: _d(m['voltage']),
+        percent: (m['percent'] as num?)?.toInt(),
+        rate: _d(m['rate']),
+        rateLive: m['rateLive'] as bool? ?? false,
+        minutesLeft: _d(m['minutesLeft']),
+        parkedMin: _d(m['parkedMin']),
+        learnedRate: _d(m['learnedRate']),
+        warnV: _d(m['warnV']) ?? 12.1,
+        critV: _d(m['critV']) ?? 11.9,
+      );
+}
+
+/// One battery_log row (every 30 s while the engine is stopped).
+class BatteryLogPoint {
+  const BatteryLogPoint(this.ts, this.volt, this.playing, this.level);
+
+  final DateTime ts;
+  final double volt;
+  final bool playing;
+
+  /// 0 normal, 1 warning, 2 critical.
+  final int level;
 }
 
 /// Driving-style score (0..100) and its inputs for the last 20 minutes.
@@ -691,6 +774,18 @@ class CarSettings {
 
   /// Linked Telegram chat ("@user"), null = not linked.
   String? get tgName => m['tgName'] as String?;
+
+  // Parking battery guard (BatteryGuard.kt)
+  bool get batEnabled => m['batEnabled'] as bool? ?? true;
+
+  /// Warning / critical thresholds, V (median over [batHoldS] seconds, engine stopped).
+  double get batWarnV => _d(m['batWarnV']) ?? 12.1;
+  double get batCritV => _d(m['batCritV']) ?? 11.9;
+  int get batHoldS => (m['batHoldS'] as num?)?.toInt() ?? 45;
+  bool get batVoice => m['batVoice'] as bool? ?? true;
+
+  /// Pause the music by itself after 5 min at the critical level.
+  bool get batAutoPause => m['batAutoPause'] as bool? ?? false;
 }
 
 /// Logbook calls (TripRecorder.kt via car_launcher/log).
@@ -799,6 +894,16 @@ class LogApi {
       ];
 
   /// (best 0-100, best 0-60, 0-100 runs newest first)
+  static Future<List<BatteryLogPoint>> batteryHistory(int hours) async => [
+        for (final m in await _list('batteryHistory', {'hours': hours}))
+          BatteryLogPoint(
+            _ts(m['ts']),
+            (m['volt'] as num).toDouble(),
+            m['playing'] == true,
+            (m['level'] as num?)?.toInt() ?? 0,
+          ),
+      ];
+
   static Future<List<HealthDay>> healthHistory(int days) async => [
         for (final m in await _list('healthHistory', {'days': days}))
           HealthDay(

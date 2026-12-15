@@ -179,13 +179,17 @@ object TripRecorder {
         "fuelLowPct" to prefs.getInt("fuel_low_pct", 20),
         "tgToken" to prefs.getString("tg_token", null),
         "tgName" to prefs.getString("tg_name", null),
-    )
+    ) + BatteryGuard.settings()
 
     private val mergeMinutes: Int
         get() = prefs.getInt("trip_merge_min", DEFAULT_MERGE_MIN)
 
     @Synchronized
     fun setSetting(key: String, value: Any?) {
+        if (key.startsWith("bat")) {
+            BatteryGuard.setSetting(key, value)
+            return
+        }
         val e = prefs.edit()
         when (key) {
             "ve" -> e.putFloat("ve", (value as Number).toFloat().coerceIn(0.4f, 1.2f))

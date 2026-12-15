@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../core/widgets/arc_gauge.dart';
 import '../../core/widgets/panel.dart';
 import '../../core/widgets/two_columns.dart';
+import '../car/parking_battery.dart';
 import '../telegram/telegram_connect.dart';
 import 'dtc_codes.dart';
 import 'health_rules.dart';
@@ -34,12 +35,26 @@ class _HealthPageState extends ConsumerState<HealthPage> {
           error: (_, __) => ObdState.unknown,
         );
     final report = evaluateHealth(obd);
+    final playing = ref.watch(mediaStateProvider).when(
+          data: (m) => m.playing,
+          loading: () => false,
+          error: (_, __) => false,
+        );
 
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 900;
         final Widget body = switch (_tab) {
-          0 => _ReadingsList(report: report, wide: wide),
+          0 => obd.battery.parked
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ParkingBatteryCard(battery: obd.battery, playing: playing),
+                    const SizedBox(height: 8),
+                    Expanded(child: _ReadingsList(report: report, wide: wide)),
+                  ],
+                )
+              : _ReadingsList(report: report, wide: wide),
           1 => const _Trends(),
           _ => _DtcPanel(dtc: obd.dtc, connected: obd.connected),
         };

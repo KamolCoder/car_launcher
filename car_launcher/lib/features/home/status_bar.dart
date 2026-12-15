@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
+import '../car/parking_battery.dart';
 import '../weather/weather.dart';
 import '../weather/weather_icon.dart';
 import 'quick_strip.dart';
@@ -165,6 +166,7 @@ class _StatusIcons extends ConsumerWidget {
         : AppColors.textSecondary;
     final obdColor = switch (obd.status) {
       ObdStatus.connected => AppColors.ok,
+      ObdStatus.voltageOnly => AppColors.accent,
       ObdStatus.connecting || ObdStatus.initializing => AppColors.warning,
       ObdStatus.error => AppColors.error,
       _ => AppColors.textTertiary,

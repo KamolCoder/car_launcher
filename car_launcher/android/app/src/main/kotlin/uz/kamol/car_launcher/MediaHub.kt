@@ -97,6 +97,12 @@ object MediaHub {
         if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
     }
 
+    /** Any app is playing audio (AudioManager), or our controlled session is. Safe from any thread. */
+    fun isPlaying(): Boolean {
+        if (!initialized) return false
+        return audioManager.isMusicActive || controller?.playbackState?.state == PlaybackState.STATE_PLAYING
+    }
+
     fun toggle() {
         val c = controller
         when {
