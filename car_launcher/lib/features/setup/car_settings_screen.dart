@@ -8,7 +8,7 @@ import '../../core/widgets/panel.dart';
 import '../home/home_cards.dart';
 import '../journal/journal_page.dart';
 
-/// Car parameters: odometer, tires, speed limits, fuel-rate calibration.
+/// Car parameters: odometer, tires, speed limits, fuel-rate calibration, parking battery guard.
 class CarSettingsScreen extends ConsumerWidget {
   const CarSettingsScreen({super.key});
 
@@ -122,6 +122,63 @@ class CarSettingsScreen extends ConsumerWidget {
                 onSelectionChanged: (v) => _set(ref, 'tripMergeMin', v.first),
               ),
             ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
+              child: Text('АККУМУЛЯТОР НА СТОЯНКЕ', style: AppText.label),
+            ),
+            _Row(
+              title: 'Предупреждать о разряде АКБ',
+              subtitle: 'Мотор заглушён, магнитола играет: баннер поверх всех приложений, уведомление и голос. '
+                  'Напряжение читает OBD-адаптер, даже когда ключ в положении ACC',
+              trailing: Switch(value: s.batEnabled, onChanged: (v) => _set(ref, 'batEnabled', v)),
+            ),
+            if (s.batEnabled) ...[
+              _Row(
+                title: 'Предупреждение',
+                subtitle: 'Медиана напряжения за окно ниже порога. 12,1 В под нагрузкой ≈ 50 % заряда',
+                trailing: _VoltStepper(
+                  value: s.batWarnV,
+                  min: 11.5,
+                  max: 12.6,
+                  onChanged: (v) => _set(ref, 'batWarnV', v),
+                ),
+              ),
+              _Row(
+                title: 'Критично',
+                subtitle: 'Ниже — машина может не завестись. Не выше предупреждения − 0,1 В',
+                trailing: _VoltStepper(
+                  value: s.batCritV,
+                  min: 11.3,
+                  max: s.batWarnV - 0.1,
+                  onChanged: (v) => _set(ref, 'batCritV', v),
+                ),
+              ),
+              _Row(
+                title: 'Окно сглаживания',
+                subtitle: 'Сколько секунд напряжение должно держаться ниже порога: басы и пуск стартером не дают '
+                    'ложных тревог',
+                trailing: SegmentedButton<int>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 30, label: Text('30 с', style: TextStyle(fontSize: 15))),
+                    ButtonSegment(value: 45, label: Text('45 с', style: TextStyle(fontSize: 15))),
+                    ButtonSegment(value: 60, label: Text('60 с', style: TextStyle(fontSize: 15))),
+                  ],
+                  selected: {s.batHoldS},
+                  onSelectionChanged: (v) => _set(ref, 'batHoldS', v.first),
+                ),
+              ),
+              _Row(
+                title: 'Голосом',
+                subtitle: 'Фраза поверх музыки. Выключено — короткий сигнал',
+                trailing: Switch(value: s.batVoice, onChanged: (v) => _set(ref, 'batVoice', v)),
+              ),
+              _Row(
+                title: 'Выключать музыку сама',
+                subtitle: 'Если через 5 минут на критическом уровне музыка всё ещё играет',
+                trailing: Switch(value: s.batAutoPause, onChanged: (v) => _set(ref, 'batAutoPause', v)),
+              ),
+            ],
           ],
         ),
       ),
@@ -163,6 +220,47 @@ class _Row extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// ± 0.05 V, shown as "12,10 В".
+class _VoltStepper extends StatelessWidget {
+  const _VoltStepper({required this.value, required this.min, required this.max, required this.onChanged});
+
+  static const step = 0.05;
+
+  final double value;
+  final double min;
+  final double max;
+  final ValueChanged<double> onChanged;
+
+  double _round(double v) => (v * 100).round() / 100;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton.outlined(
+          iconSize: 22,
+          onPressed: value - step >= min - 0.001 ? () => onChanged(_round(value - step)) : null,
+          icon: const Icon(Icons.remove_rounded),
+        ),
+        SizedBox(
+          width: 96,
+          child: Text(
+            '${value.toStringAsFixed(2).replaceAll('.', ',')} В',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 22, fontFeatures: AppText.tabular),
+          ),
+        ),
+        IconButton.outlined(
+          iconSize: 22,
+          onPressed: value + step <= max + 0.001 ? () => onChanged(_round(value + step)) : null,
+          icon: const Icon(Icons.add_rounded),
+        ),
+      ],
     );
   }
 }

@@ -85,6 +85,7 @@ class CarModeService : Service() {
         MediaHub.init(this)
         TripRecorder.init(this)
         HealthMonitor.init(this)
+        BatteryGuard.init(this)
         ObdManager.init(this) // before CarState.update: follows ignition via CarState listener
         registerPowerReceiver()
         // Silent sync: no autoplay just because the app was (re)started
@@ -94,6 +95,17 @@ class CarModeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Buttons of the battery notification
+        when (intent?.action) {
+            BatteryAlerter.ACTION_PAUSE -> {
+                BatteryGuard.pauseMusic()
+                return START_STICKY
+            }
+            BatteryAlerter.ACTION_SNOOZE -> {
+                BatteryGuard.snooze()
+                return START_STICKY
+            }
+        }
         val fromBoot = intent?.getBooleanExtra(EXTRA_FROM_BOOT, false) ?: false
         // Tablet booted already on car power -> behave as ignition ON
         if (fromBoot && CarState.ignitionOn) runIgnitionOnActions()

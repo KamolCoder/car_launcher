@@ -42,7 +42,12 @@ object ObdManager {
     private const val MAX_BACKOFF_MS = 30_000L
     private const val MAX_TIMEOUTS_IN_ROW = 3
 
-    enum class Status { IDLE, NO_PERMISSION, NO_DEVICE, CONNECTING, INITIALIZING, CONNECTED, ERROR }
+    /** Voltage-only mode: ATRV period and how often to check whether the ECU woke up (key turned to ON). */
+    private const val VOLTAGE_ONLY_INTERVAL_MS = 2_000L
+    private const val ECU_PROBE_MS = 60_000L
+
+    /** VOLTAGE_ONLY: the ECU is silent (key in ACC), only the adapter's battery voltage (ATRV) is read. */
+    enum class Status { IDLE, NO_PERMISSION, NO_DEVICE, CONNECTING, INITIALIZING, CONNECTED, VOLTAGE_ONLY, ERROR }
 
     private class Pid(val pid: Int, val key: String, val fast: Boolean, val decode: (IntArray) -> Double?)
 
@@ -228,6 +233,7 @@ object ObdManager {
             "log" to TripRecorder.liveSnapshot(),
             "health" to HealthMonitor.snapshot(),
             "eco" to EcoMonitor.snapshot(),
+            "battery" to BatteryGuard.snapshot(),
             "dtc" to mapOf(
                 "stored" to dtcStored?.let { ArrayList(it) },
                 "pending" to dtcPending?.let { ArrayList(it) },
@@ -320,17 +326,12 @@ object ObdManager {
         for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1")) elm.send(cmd)
 
         val savedProtocol = prefs.getString(KEY_PROTOCOL, null)
-        var supported = try {
-            elm.send("ATSP${savedProtocol ?: "0"}")
-            scanSupported(elm)
-        } catch (e: EcuException) {
-            if (savedProtocol == null) throw e
-            emptyList()
-        }
-        if (supported.isEmpty() && savedProtocol != null) {
-            elm.send("ATSP0")
-            supported = scanSupported(elm)
-        }
+        var supported = tryScan(elm, savedProtocol ?: "0")
+        if (supported.isEmpty() && savedProtocol != null) supported = tryScan(elm, "0")
+        // Key in ACC / engine off with the head unit on: the ECU sleeps, but the adapter still measures the
+        // battery on OBD pin 16 -> keep watching the voltage (BatteryGuard) until the ECU answers.
+        if (supported.isEmpty()) supported = voltageOnly(gen, elm)
+        if (!isActive(gen)) return
         if (supported.isEmpty()) throw EcuException("ЭБУ не ответил на 0100. Зажигание включено?")
 
         // "A6" = auto-detected protocol 6 -> remember "6", next time ATSP6 directly
@@ -439,6 +440,7 @@ object ObdManager {
                 TripRecorder.onSample(current, speedTs)
                 HealthMonitor.onSample(current)
                 EcoMonitor.onSample(current, speedTs)
+                BatteryGuard.onSample(current)
                 publish()
             }
             if (fast.isEmpty()) Thread.sleep(200)
@@ -478,6 +480,63 @@ object ObdManager {
             pending = v
             return null
         }
+    }
+
+    /** ATSPn + supported-PID scan; empty when the ECU does not answer (no exception). */
+    private fun tryScan(elm: Elm, protocol: String): List<Int> = try {
+        elm.send("ATSP$protocol")
+        scanSupported(elm)
+    } catch (e: EcuException) {
+        emptyList()
+    } catch (e: ElmTimeout) {
+        emptyList()
+    }
+
+    /**
+     * ECU silent: read only ATRV every [VOLTAGE_ONLY_INTERVAL_MS] and feed BatteryGuard; every [ECU_PROBE_MS]
+     * try 0100 again. Returns the supported PIDs once the ECU answers (empty if this worker was stopped).
+     */
+    private fun voltageOnly(gen: Int, elm: Elm): List<Int> {
+        synchronized(this) {
+            values.clear()
+            setStatus(Status.VOLTAGE_ONLY, null)
+        }
+        publish()
+        Log.i(TAG, "ECU silent: voltage-only mode")
+        var lastProbe = System.currentTimeMillis()
+        var timeoutsInRow = 0
+        while (isActive(gen)) {
+            try {
+                val volt = readVoltage(elm)
+                timeoutsInRow = 0
+                if (volt != null) {
+                    val current = synchronized(this) {
+                        values["voltage"] = volt
+                        HashMap(values)
+                    }
+                    BatteryGuard.onSample(current)
+                    publish()
+                }
+            } catch (e: ElmTimeout) {
+                if (++timeoutsInRow >= MAX_TIMEOUTS_IN_ROW) throw e
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastProbe >= ECU_PROBE_MS) {
+                lastProbe = now
+                val found = tryScan(elm, "0")
+                if (found.isNotEmpty()) {
+                    synchronized(this) { setStatus(Status.INITIALIZING, null) }
+                    publish()
+                    return found
+                }
+            }
+            try {
+                Thread.sleep(VOLTAGE_ONLY_INTERVAL_MS)
+            } catch (e: InterruptedException) {
+                return emptyList()
+            }
+        }
+        return emptyList()
     }
 
     // ---------------------------------------------------------------- ELM protocol

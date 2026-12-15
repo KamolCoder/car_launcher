@@ -13,8 +13,9 @@ import android.database.sqlite.SQLiteOpenHelper
  *  fuel:  refuels; calc_total = cumulative computed fuel counter at that moment (for real-vs-computed)
  *  accel: 0-60 / 0-100 runs
  *  health: one row per day, warm-idle readings (trends)
+ *  battery_log: v5, battery voltage every 30 s while the engine is stopped (BatteryGuard), 30 days
  */
-class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 4) {
+class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE daily (day TEXT PRIMARY KEY, km REAL NOT NULL, liters REAL NOT NULL, seconds REAL NOT NULL)")
@@ -30,13 +31,55 @@ class CarDb(context: Context) : SQLiteOpenHelper(context, "car.db", null, 4) {
         createHealth(db)
         addTripDetails(db)
         addTripStops(db)
+        createBatteryLog(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createHealth(db)
         if (oldVersion < 3) addTripDetails(db)
         if (oldVersion < 4) addTripStops(db)
+        if (oldVersion < 5) createBatteryLog(db)
     }
+
+    /** v5: level 0 normal, 1 warning, 2 critical; playing 1 = music was playing. */
+    private fun createBatteryLog(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS battery_log (ts INTEGER PRIMARY KEY, volt REAL NOT NULL, rpm REAL, " +
+                "playing INTEGER NOT NULL, level INTEGER NOT NULL)",
+        )
+    }
+
+    // ------------------------------------------------------------ battery log
+
+    fun addBatteryLog(ts: Long, volt: Double, rpm: Double?, playing: Boolean, level: Int) {
+        writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO battery_log (ts, volt, rpm, playing, level) VALUES (?, ?, ?, ?, ?)",
+            arrayOf<Any?>(ts, volt, rpm, if (playing) 1 else 0, level),
+        )
+    }
+
+    fun pruneBatteryLog(beforeTs: Long) {
+        writableDatabase.execSQL("DELETE FROM battery_log WHERE ts < ?", arrayOf<Any>(beforeTs))
+    }
+
+    fun batteryLog(fromTs: Long): List<Map<String, Any?>> =
+        readableDatabase.rawQuery(
+            "SELECT ts, volt, playing, level FROM battery_log WHERE ts >= ? ORDER BY ts",
+            arrayOf(fromTs.toString()),
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(
+                        mapOf(
+                            "ts" to c.getLong(0),
+                            "volt" to c.getDouble(1),
+                            "playing" to (c.getInt(2) == 1),
+                            "level" to c.getInt(3),
+                        ),
+                    )
+                }
+            }
+        }
 
     /** v4: stops (ignition off shorter than the merge window) and total parked seconds inside a trip. */
     private fun addTripStops(db: SQLiteDatabase) {
