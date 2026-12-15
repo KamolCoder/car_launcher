@@ -86,6 +86,7 @@ class CarModeService : Service() {
         TripRecorder.init(this)
         HealthMonitor.init(this)
         BatteryGuard.init(this)
+        NetMonitor.init(this)
         ObdManager.init(this) // before CarState.update: follows ignition via CarState listener
         registerPowerReceiver()
         // Silent sync: no autoplay just because the app was (re)started

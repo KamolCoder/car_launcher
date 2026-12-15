@@ -42,12 +42,11 @@ object ObdManager {
     private const val MAX_BACKOFF_MS = 30_000L
     private const val MAX_TIMEOUTS_IN_ROW = 3
 
-    /** Voltage-only mode: ATRV period and how often to check whether the ECU woke up (key turned to ON). */
-    private const val VOLTAGE_ONLY_INTERVAL_MS = 2_000L
-    private const val ECU_PROBE_MS = 60_000L
+    /** ECU silent (ACC): battery voltage period, and how long before asking the ECU again. */
+    private const val VOLTAGE_ONLY_STEP_MS = 2_000L
+    private const val VOLTAGE_ONLY_RETRY_MS = 30_000L
 
-    /** VOLTAGE_ONLY: the ECU is silent (key in ACC), only the adapter's battery voltage (ATRV) is read. */
-    enum class Status { IDLE, NO_PERMISSION, NO_DEVICE, CONNECTING, INITIALIZING, CONNECTED, VOLTAGE_ONLY, ERROR }
+    enum class Status { IDLE, NO_PERMISSION, NO_DEVICE, CONNECTING, INITIALIZING, CONNECTED, ERROR }
 
     private class Pid(val pid: Int, val key: String, val fast: Boolean, val decode: (IntArray) -> Double?)
 
@@ -326,13 +325,19 @@ object ObdManager {
         for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1")) elm.send(cmd)
 
         val savedProtocol = prefs.getString(KEY_PROTOCOL, null)
-        var supported = tryScan(elm, savedProtocol ?: "0")
-        if (supported.isEmpty() && savedProtocol != null) supported = tryScan(elm, "0")
-        // Key in ACC / engine off with the head unit on: the ECU sleeps, but the adapter still measures the
-        // battery on OBD pin 16 -> keep watching the voltage (BatteryGuard) until the ECU answers.
-        if (supported.isEmpty()) supported = voltageOnly(gen, elm)
-        if (!isActive(gen)) return
-        if (supported.isEmpty()) throw EcuException("ЭБУ не ответил на 0100. Зажигание включено?")
+        elm.send("ATSP${savedProtocol ?: "0"}")
+        var supported = scanOrEmpty(elm)
+        if (supported.isEmpty() && savedProtocol != null) {
+            elm.send("ATSP0")
+            supported = scanOrEmpty(elm)
+        }
+        // Key in ACC (music with the engine off): the ECU is asleep, but the adapter still measures
+        // the battery. Watch it for BatteryGuard and retry the ECU now and then.
+        while (supported.isEmpty()) {
+            watchVoltage(gen, elm)
+            if (!isActive(gen)) return
+            supported = scanOrEmpty(elm)
+        }
 
         // "A6" = auto-detected protocol 6 -> remember "6", next time ATSP6 directly
         val number = lines(elm.send("ATDPN")).firstOrNull().orEmpty().removePrefix("A").take(1)
@@ -557,6 +562,45 @@ object ObdManager {
             base += 0x20
         }
         return result
+    }
+
+    /** Supported PIDs, empty when the ECU does not answer (asleep in ACC, wrong protocol). */
+    private fun scanOrEmpty(elm: Elm): List<Int> = try {
+        scanSupported(elm)
+    } catch (e: EcuException) {
+        emptyList()
+    } catch (e: ElmTimeout) {
+        emptyList()
+    }
+
+    /**
+     * ECU silent: only ATRV every [VOLTAGE_ONLY_STEP_MS] for [VOLTAGE_ONLY_RETRY_MS], then the caller
+     * asks the ECU again. Status stays ERROR (no live engine data), values hold just the voltage.
+     */
+    private fun watchVoltage(gen: Int, elm: Elm) {
+        synchronized(this) {
+            values.clear()
+            setStatus(Status.ERROR, "ЭБУ не отвечает (зажигание в ACC?). Слежу за напряжением АКБ")
+        }
+        publish()
+        val until = System.currentTimeMillis() + VOLTAGE_ONLY_RETRY_MS
+        var timeoutsInRow = 0
+        while (isActive(gen) && System.currentTimeMillis() < until) {
+            try {
+                readVoltage(elm)?.let { volt ->
+                    val current = synchronized(this) {
+                        values["voltage"] = volt
+                        HashMap(values)
+                    }
+                    BatteryGuard.onSample(current)
+                    publish()
+                }
+                timeoutsInRow = 0
+            } catch (e: ElmTimeout) {
+                if (++timeoutsInRow >= MAX_TIMEOUTS_IN_ROW) throw e
+            }
+            Thread.sleep(VOLTAGE_ONLY_STEP_MS)
+        }
     }
 
     /** Returns data bytes after "41 PID", or null for NO DATA / unsupported. */

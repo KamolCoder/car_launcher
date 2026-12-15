@@ -62,6 +62,7 @@ abstract class BaseCarActivity : FlutterActivity() {
         TripRecorder.init(this)
         HealthMonitor.init(this)
         BatteryGuard.init(this)
+        NetMonitor.init(this)
         ObdManager.init(this)
         CarState.readBattery(this)
         CarState.addListener(ignitionListener)
