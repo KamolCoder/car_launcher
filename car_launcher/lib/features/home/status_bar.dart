@@ -205,6 +205,22 @@ class _StatusIcons extends ConsumerWidget {
           ),
           const SizedBox(width: 22),
         ],
+        // Car battery while the engine is stopped (BatteryGuard)
+        if (obd.battery.parked && obd.battery.voltage != null) ...[
+          Icon(
+            obd.battery.level == BatteryLevel.normal ? Icons.car_rental_rounded : Icons.battery_alert_rounded,
+            size: 24,
+            color: batteryLevelColor(obd.battery.level),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            '${formatVolts(obd.battery.voltage!)} В',
+            style: textStyle.copyWith(
+              color: obd.battery.level == BatteryLevel.normal ? AppColors.textPrimary : batteryLevelColor(obd.battery.level),
+            ),
+          ),
+          const SizedBox(width: 22),
+        ],
         if (status.net.status != NetStatus.unknown) ...[
           _NetIcon(net: status.net),
           const SizedBox(width: 18),
