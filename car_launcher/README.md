@@ -87,6 +87,23 @@ Runs in the background service together with OBD, so nothing is lost while the s
 - Gear (5MT): `i = rpm · C · 0.06 / (v · 3.905)`, closest of 3.539 / 1.864 / 1.242 / 0.974 / 0.781 within 10 %.
 - Overspeed: red edge glow above limit + tolerance (city 70 / highway 100, +5 by default).
 
+## Parking battery guard (`BatteryGuard.kt`)
+
+Engine stopped, head unit on (key in ACC), music playing: the 12 V battery drains. The ELM327 measures the battery
+on OBD pin 16 (`ATRV`) even when the ECU sleeps; if the ECU does not answer `0100`, `ObdManager` stays connected in
+voltage-only mode (ATRV every 2 s, `0100` retried every minute).
+
+- Engine running = rpm > 400 or voltage ≥ 13.3 V (alternator).
+- Filtered voltage = median of the last 45 s (setting 30/45/60 s): bass hits and the starter dip drop out.
+- Warning ≤ 12.10 V (≈ 50 %), critical ≤ 11.90 V (settings, step 0.05 V); back down 0.1 V above the threshold.
+- Charge ≈ table on (V + 0.1 V load sag): 11.8 → 0 %, 12.0 → 25 %, 12.2 → 50 %, 12.4 → 75 %, 12.7 → 100 %.
+- Rate = least-squares slope of the filtered voltage over the last 15 min (needs 5 min), V/h; before that the
+  rate learned from past parkings (EMA 0.7/0.3, first 5 min of surface charge skipped). Time left = (V − critical) / rate.
+- Alert: banner over any app (needs «display over other apps») with «Выключить музыку» / «Скрыть», heads-up
+  notification with the same buttons, voice (TTS, ducks the music) or a beep. Reminders every 15 min (warning) /
+  5 min (critical); optional auto-pause after 5 min at critical.
+- `battery_log` table (car.db v5): voltage every 30 s while the engine is stopped, 30 days.
+
 ## Состояние авто (car health)
 
 Page 3 in the dock. Extra PIDs: 01 (MIL + DTC count), 03 (fuel system loop), 06/07 (STFT/LTFT bank 1),

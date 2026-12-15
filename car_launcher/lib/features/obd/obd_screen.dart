@@ -76,11 +76,13 @@ String obdStatusText(ObdState s) => switch (s.status) {
       ObdStatus.connecting => 'Подключение…',
       ObdStatus.initializing => 'Связь с ЭБУ…',
       ObdStatus.connected => 'Подключён',
+      ObdStatus.voltageOnly => 'ЭБУ спит — только напряжение АКБ',
       ObdStatus.error => 'Ошибка',
     };
 
 Color obdStatusColor(ObdState s) => switch (s.status) {
       ObdStatus.connected => AppColors.ok,
+      ObdStatus.voltageOnly => AppColors.warning,
       ObdStatus.connecting || ObdStatus.initializing => AppColors.accent,
       ObdStatus.error || ObdStatus.noPermission => AppColors.error,
       _ => AppColors.textSecondary,

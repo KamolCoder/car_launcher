@@ -31,6 +31,7 @@ abstract class BaseCarActivity : FlutterActivity() {
             "baselineStart", "baselineClear", "addOilTopUp", "deleteOilTopUp",
         )
         private const val REQUEST_BLUETOOTH = 4201
+        private const val REQUEST_NOTIFICATIONS = 4202
     }
 
     /** True for the split-screen dashboard. */
@@ -60,12 +61,24 @@ abstract class BaseCarActivity : FlutterActivity() {
         MediaHub.init(this)
         TripRecorder.init(this)
         HealthMonitor.init(this)
+        BatteryGuard.init(this)
         ObdManager.init(this)
         CarState.readBattery(this)
         CarState.addListener(ignitionListener)
         CarState.addBatteryListener(batteryListener)
         CarModeService.start(this, fromBoot = false)
         applyScreenFlags(CarState.ignitionOn)
+        requestNotificationsOnce()
+    }
+
+    /** Android 13+: the battery warning is also a heads-up notification. Asked once; Settings can grant later. */
+    private fun requestNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val p = getSharedPreferences("battery", MODE_PRIVATE)
+        if (p.getBoolean("notif_asked", false)) return
+        p.edit().putBoolean("notif_asked", true).apply()
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
     }
 
     override fun onResume() {
@@ -271,6 +284,7 @@ abstract class BaseCarActivity : FlutterActivity() {
                     "dailyList" -> result.success(TripRecorder.dailyList(call.argument<Number>("days")?.toInt() ?: 30))
                     "tripList" -> result.success(TripRecorder.tripList(call.argument<Number>("limit")?.toInt() ?: 50))
                     "accelList" -> result.success(TripRecorder.accelList())
+                    "batteryHistory" -> result.success(BatteryGuard.history(call.argument<Number>("hours")?.toInt() ?: 24))
                     "healthHistory" -> result.success(HealthMonitor.history(call.argument<Number>("days")?.toInt() ?: 90))
                     "oilTopUps" -> result.success(TripRecorder.oilTopUps())
                     "addOilTopUp" -> {
