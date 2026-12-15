@@ -158,6 +158,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- Restarts CarModeService if the system killed it -->
+        <receiver
+            android:name=".Watchdog"
+            android:exported="false" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

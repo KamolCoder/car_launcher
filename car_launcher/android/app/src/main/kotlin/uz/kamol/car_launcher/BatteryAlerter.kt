@@ -78,6 +78,7 @@ class BatteryAlerter(private val context: Context) {
 
     /** New alert (level raised or a reminder): banner + notification + voice. */
     fun show(info: Info, playing: Boolean, speak: Boolean, autoPaused: Boolean) {
+        EventLog.add("battery", titleText(info) + if (autoPaused) " · музыка выключена" else "")
         showBanner(info, playing, autoPaused)
         notify(info, playing, autoPaused)
         val phrase = phrase(info, playing, autoPaused)

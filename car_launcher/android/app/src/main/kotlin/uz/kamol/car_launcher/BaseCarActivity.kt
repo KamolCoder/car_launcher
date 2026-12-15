@@ -58,6 +58,7 @@ abstract class BaseCarActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        EventLog.init(this)
         MediaHub.init(this)
         TripRecorder.init(this)
         HealthMonitor.init(this)
@@ -298,6 +299,15 @@ abstract class BaseCarActivity : FlutterActivity() {
                     }
                     "baselineStart" -> {
                         HealthMonitor.startBaseline()
+                        result.success(null)
+                    }
+                    "events" -> result.success(EventLog.list())
+                    "clearEvents" -> {
+                        EventLog.clear()
+                        result.success(null)
+                    }
+                    "logEvent" -> {
+                        EventLog.add(call.argument<String>("tag") ?: "app", call.argument<String>("msg") ?: "")
                         result.success(null)
                     }
                     "baselineClear" -> {

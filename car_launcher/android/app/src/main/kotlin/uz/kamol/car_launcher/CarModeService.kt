@@ -42,6 +42,11 @@ class CarModeService : Service() {
         /** Launcher must be in front (others in background) before killing / locking. */
         private const val LOCK_DELAY_MS = 1_500L
 
+        /** False after the system killed the service (or the whole process): see [Watchdog]. */
+        @Volatile
+        var running = false
+            private set
+
         fun start(context: Context, fromBoot: Boolean) {
             val intent = Intent(context, CarModeService::class.java).putExtra(EXTRA_FROM_BOOT, fromBoot)
             try {
@@ -81,6 +86,8 @@ class CarModeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        EventLog.init(this)
+        running = true
         startInForeground()
         MediaHub.init(this)
         TripRecorder.init(this)
@@ -93,6 +100,7 @@ class CarModeService : Service() {
         CarState.update(isCharging())
         CarState.readBattery(this)
         floatingMic = FloatingMic(this).also { it.start() }
+        Watchdog.schedule(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -114,6 +122,7 @@ class CarModeService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         handler.removeCallbacksAndMessages(null)
         floatingMic?.stop()
         floatingMic = null

@@ -71,7 +71,7 @@ object CarState {
         batteryListeners.toList().forEach { it() }
     }
 
-    /** Network ([NetMonitor]) or car battery alarm ([BatteryGuard]) changed: push a fresh snapshot. */
+    /** Network ([NetMonitor]) changed: push a fresh snapshot. */
     fun notifyChanged() {
         val targets = synchronized(this) { batteryListeners.toList() }
         targets.forEach { it() }
@@ -87,6 +87,5 @@ object CarState {
         "level" to batteryLevel,
         "charging" to charging,
         "net" to NetMonitor.snapshot(),
-        "accu" to BatteryGuard.snapshot(),
     )
 }
