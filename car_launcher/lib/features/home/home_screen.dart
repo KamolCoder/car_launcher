@@ -21,6 +21,7 @@ import '../weather/weather.dart';
 import 'eco_bar.dart';
 import 'fuel_column.dart';
 import 'home_cards.dart';
+import 'accu_overlay.dart';
 import 'overspeed_overlay.dart';
 import 'sport/sport_home.dart';
 import 'status_bar.dart';
@@ -162,6 +163,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               ),
               // Red glow when speeding (any page)
               const OverspeedOverlay(),
+              // Car battery draining with the engine off (on top: the driver must see it)
+              const AccuOverlay(),
             ],
           ),
         ),

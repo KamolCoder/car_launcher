@@ -203,6 +203,14 @@ class _StatusIcons extends ConsumerWidget {
           ),
           const SizedBox(width: 22),
         ],
+        if (status.accu.active) ...[
+          _AccuChip(accu: status.accu),
+          const SizedBox(width: 18),
+        ],
+        if (status.net.status != NetStatus.unknown) ...[
+          _NetIcon(net: status.net),
+          const SizedBox(width: 18),
+        ],
         Icon(
           status.ignitionOn ? Icons.bolt_rounded : Icons.local_parking_rounded,
           size: 22,
@@ -229,6 +237,72 @@ class _StatusIcons extends ConsumerWidget {
         const SizedBox(width: 8),
         const Text('OBD', style: AppText.label),
       ],
+    );
+  }
+}
+
+/// Internet: Wi-Fi (phone hotspot) or mobile; amber when connected but the internet is not reachable
+/// (phone without mobile data / balance), dim when there is no network at all.
+class _NetIcon extends StatelessWidget {
+  const _NetIcon({required this.net});
+
+  final NetState net;
+
+  @override
+  Widget build(BuildContext context) {
+    final cellular = net.transport == 'cellular';
+    final (icon, color, tip) = switch (net.status) {
+      NetStatus.online => (
+          cellular ? Icons.signal_cellular_alt_rounded : Icons.wifi_rounded,
+          AppColors.textSecondary,
+          'Интернет есть',
+        ),
+      NetStatus.noInternet => (
+          cellular ? Icons.signal_cellular_connected_no_internet_4_bar_rounded : Icons.wifi_find_rounded,
+          AppColors.warning,
+          'Сеть есть, интернета нет',
+        ),
+      _ => (Icons.wifi_off_rounded, AppColors.textTertiary, 'Нет сети'),
+    };
+    return Tooltip(
+      message: tip,
+      child: Semantics(label: tip, child: Icon(icon, size: 22, color: color)),
+    );
+  }
+}
+
+/// Car battery draining with the engine off: voltage and time left, amber / red.
+class _AccuChip extends StatelessWidget {
+  const _AccuChip({required this.accu});
+
+  final AccuAlert accu;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = accu.level >= 2 ? AppColors.error : AppColors.warning;
+    final volt = accu.voltage;
+    final minutes = accu.minutes;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.6)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.car_repair_rounded, size: 20, color: color),
+          const SizedBox(width: 6),
+          Text(
+            [
+              if (volt != null) '${volt.toStringAsFixed(1)} В',
+              if (minutes != null) '~$minutes мин',
+            ].join(' · '),
+            style: TextStyle(fontSize: 16, color: color, fontWeight: FontWeight.w600, fontFeatures: AppText.tabular),
+          ),
+        ],
+      ),
     );
   }
 }

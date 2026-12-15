@@ -68,6 +68,28 @@ Bluetooth Classic SPP adapter, `ObdManager.kt`.
   (`ATDPN`) is saved and used directly next time (`ATSPn`), with fallback to auto.
 - Polling: every cycle reads fast PIDs (0C rpm, 0D speed, 0B MAP, 10 MAF — if supported) + one slow item
   (11, 04, 05, 0F, 0E, 2F, `ATRV` battery voltage).
+- ECU silent (key in ACC, engine off): the adapter stays connected and reads only `ATRV` every 2 s,
+  asking the ECU again every 30 s — the battery is watched while music plays with the engine off.
+
+## Car battery drain (`BatteryGuard.kt`)
+
+Engine off, ignition (ACC) on. Mean `ATRV` over 10 s, under the head unit load (~0.1–0.2 V below rest):
+
+| Level | Mean voltage | Held | Action |
+|---|---|---|---|
+| 1 | < 12.1 V (~50 %) | 60 s | amber chip in the status bar, one beep |
+| 2 | < 11.9 V (~25 %) | 30 s | red overlay, launcher to front, 3 beeps, Telegram |
+| 3 | < 11.7 V | 15 s | music paused, long beep, Telegram |
+
+- A level goes down only after the mean stays 0.2 V above its threshold for 60 s.
+- Reset: rpm > 400, voltage > 13.0 V (alternator charging) or ignition OFF.
+- Time left: least squares slope of the mean over the last 5 min, `minutes = (U − 11.7) / (−dU/dt)`.
+
+## Internet indicator (`NetMonitor.kt`)
+
+Default network callback; online = `NET_CAPABILITY_VALIDATED` (Android's probe reached the internet).
+Status bar: Wi-Fi icon (phone hotspot) when online, amber when connected without internet
+(no mobile data / balance on the phone), crossed out without a network.
 
 ## Logbook (`TripRecorder.kt`, SQLite `car.db`)
 

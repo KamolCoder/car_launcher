@@ -94,15 +94,70 @@ class MediaState {
 
 /// Ignition + battery from CarState.kt.
 class CarStatus {
-  const CarStatus({required this.ignitionOn, required this.batteryLevel, required this.charging});
+  const CarStatus({
+    required this.ignitionOn,
+    required this.batteryLevel,
+    required this.charging,
+    this.net = NetState.unknown,
+    this.accu = AccuAlert.none,
+  });
 
   static const unknown = CarStatus(ignitionOn: false, batteryLevel: -1, charging: false);
 
   final bool ignitionOn;
 
-  /// 0..100, -1 = unknown.
+  /// Tablet battery: 0..100, -1 = unknown.
   final int batteryLevel;
   final bool charging;
+  final NetState net;
+
+  /// Car battery drain with the engine off (BatteryGuard.kt).
+  final AccuAlert accu;
+}
+
+/// Internet access (NetMonitor.kt). [online] = Android's probe reached the internet, not just Wi-Fi.
+enum NetStatus { unknown, none, noInternet, online }
+
+class NetState {
+  const NetState(this.status, this.transport);
+
+  NetState.fromMap(Map<Object?, Object?> m)
+      : status = switch (m['state']) {
+          'none' => NetStatus.none,
+          'noInternet' => NetStatus.noInternet,
+          'online' => NetStatus.online,
+          _ => NetStatus.unknown,
+        },
+        transport = m['transport'] as String?;
+
+  static const unknown = NetState(NetStatus.unknown, null);
+
+  final NetStatus status;
+
+  /// "wifi", "cellular", "other" or null.
+  final String? transport;
+}
+
+/// Car battery alarm: 0 ok, 1 warning (< 12.1 V), 2 critical (< 11.9 V), 3 cutoff (< 11.7 V, music paused).
+class AccuAlert {
+  const AccuAlert({required this.level, this.voltage, this.minutes});
+
+  AccuAlert.fromMap(Map<Object?, Object?> m)
+      : level = (m['level'] as num?)?.toInt() ?? 0,
+        voltage = (m['voltage'] as num?)?.toDouble(),
+        minutes = (m['minutes'] as num?)?.toInt();
+
+  static const none = AccuAlert(level: 0);
+
+  final int level;
+
+  /// Mean over the last 10 s.
+  final double? voltage;
+
+  /// Estimated minutes to 11.7 V at the current drain rate; null = not enough history / not falling.
+  final int? minutes;
+
+  bool get active => level > 0;
 }
 
 enum ObdStatus { idle, noPermission, noDevice, connecting, initializing, connected, error }
@@ -827,6 +882,8 @@ class NativeBridge {
           ignitionOn: m['on'] as bool? ?? false,
           batteryLevel: (m['level'] as num?)?.toInt() ?? -1,
           charging: m['charging'] as bool? ?? false,
+          net: m['net'] is Map ? NetState.fromMap(m['net'] as Map<Object?, Object?>) : NetState.unknown,
+          accu: m['accu'] is Map ? AccuAlert.fromMap(m['accu'] as Map<Object?, Object?>) : AccuAlert.none,
         );
       });
 

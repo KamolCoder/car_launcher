@@ -71,6 +71,12 @@ object CarState {
         batteryListeners.toList().forEach { it() }
     }
 
+    /** Network ([NetMonitor]) or car battery alarm ([BatteryGuard]) changed: push a fresh snapshot. */
+    fun notifyChanged() {
+        val targets = synchronized(this) { batteryListeners.toList() }
+        targets.forEach { it() }
+    }
+
     /** ACTION_BATTERY_CHANGED is sticky: a null receiver returns the last value immediately. */
     fun readBattery(context: Context) {
         updateBattery(context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
@@ -80,5 +86,7 @@ object CarState {
         "on" to ignitionOn,
         "level" to batteryLevel,
         "charging" to charging,
+        "net" to NetMonitor.snapshot(),
+        "accu" to BatteryGuard.snapshot(),
     )
 }
