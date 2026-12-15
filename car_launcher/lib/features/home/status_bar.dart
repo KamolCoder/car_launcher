@@ -184,6 +184,16 @@ class _StatusIcons extends ConsumerWidget {
                     ? AppColors.cold
                     : AppColors.textPrimary;
 
+    // Warm-up while standing with the engine running: below 40 °C wait, from 40 °C drive off gently
+    // (full warm-up happens on the move); gone once moving or above 60 °C.
+    final rpm = obd.connected ? obd.values['rpm'] : null;
+    final standing = (obd.values['speed'] ?? 0) < 3;
+    final (String, Color)? warmup = coolant == null || rpm == null || rpm < 400 || !standing || coolant >= 60
+        ? null
+        : coolant < 40
+            ? ('прогрев', AppColors.cold)
+            : ('можно ехать', AppColors.ok);
+
     final weatherIcon = weather == null ? null : weatherLook(weather.code, weather.isDay);
     const textStyle = TextStyle(fontSize: 18, color: AppColors.textSecondary, fontFeatures: AppText.tabular);
 
@@ -203,6 +213,13 @@ class _StatusIcons extends ConsumerWidget {
             '${coolant.round()}°',
             style: textStyle.copyWith(fontSize: 26, color: coolantColor, fontWeight: FontWeight.w600),
           ),
+          if (warmup != null) ...[
+            const SizedBox(width: 6),
+            Text(
+              warmup.$1,
+              style: textStyle.copyWith(fontSize: 15, color: warmup.$2, fontWeight: FontWeight.w600),
+            ),
+          ],
           const SizedBox(width: 22),
         ],
         // Car battery while the engine is stopped (BatteryGuard)

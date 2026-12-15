@@ -352,6 +352,24 @@ class EcoData {
       );
 }
 
+/// Lowest voltage of one engine start and the coolant temperature then.
+class CrankPoint {
+  const CrankPoint(this.ts, this.volts, this.coolant);
+
+  final DateTime ts;
+  final double volts;
+  final double? coolant;
+}
+
+/// Battery voltage before the start after a long park ([hours]).
+class ParkPoint {
+  const ParkPoint(this.ts, this.volts, this.hours);
+
+  final DateTime ts;
+  final double volts;
+  final double hours;
+}
+
 /// See HealthMonitor.snapshot(). Idle values are averages over the last warm-idle minute.
 class HealthData {
   const HealthData({
@@ -369,6 +387,8 @@ class HealthData {
     this.crankV,
     this.crankCoolant,
     this.crankAt,
+    this.crankHistory = const [],
+    this.parkHistory = const [],
     this.baseline = const {},
     this.baselineAt,
     this.baselineProgress,
@@ -393,6 +413,12 @@ class HealthData {
   final double? crankV;
   final double? crankCoolant;
   final DateTime? crankAt;
+
+  /// Cranking dips of the last starts, oldest first (up to 40).
+  final List<CrankPoint> crankHistory;
+
+  /// Voltage just before the start after a park of 6 h and more, oldest first.
+  final List<ParkPoint> parkHistory;
 
   /// Personal warm-idle norm: key (as in [idle]) -> (mean, sd).
   final Map<String, (double, double)> baseline;
@@ -421,6 +447,22 @@ class HealthData {
         crankAt: (m['crank'] as Map?)?['ts'] == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(((m['crank'] as Map)['ts'] as num).toInt()),
+        crankHistory: [
+          for (final e in (m['crankHistory'] as List?) ?? const [])
+            CrankPoint(
+              DateTime.fromMillisecondsSinceEpoch(((e as Map)['ts'] as num).toInt()),
+              (e['v'] as num).toDouble(),
+              _d(e['t']),
+            ),
+        ],
+        parkHistory: [
+          for (final e in (m['parkHistory'] as List?) ?? const [])
+            ParkPoint(
+              DateTime.fromMillisecondsSinceEpoch(((e as Map)['ts'] as num).toInt()),
+              (e['v'] as num).toDouble(),
+              (e['h'] as num).toDouble(),
+            ),
+        ],
         baseline: {
           for (final e in ((m['baseline'] as Map?) ?? const {}).entries)
             e.key as String: (((e.value as List)[0] as num).toDouble(), ((e.value as List)[1] as num).toDouble()),

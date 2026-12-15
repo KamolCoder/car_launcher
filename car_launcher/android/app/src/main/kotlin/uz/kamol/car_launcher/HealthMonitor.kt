@@ -2,6 +2,7 @@ package uz.kamol.car_launcher
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -30,6 +31,10 @@ object HealthMonitor {
     private const val MIN_WINDOW_MS = 30_000L
     private const val SAVE_EVERY_MS = 60_000L
     private const val CRANK_WINDOW_MS = 5_000L
+
+    /** Starts kept for the battery trend; a park this long (hours) counts as "overnight". */
+    private const val HISTORY_MAX = 40
+    private const val MIN_PARK_H = 6.0
     private const val REST_WINDOW_MS = 30_000L
     private const val REST_BAND_V = 0.4
     const val BASELINE_SAMPLES = 10
@@ -41,6 +46,14 @@ object HealthMonitor {
     private val stoppedVolts = ArrayDeque<Sample>()
     private var wasRunning = false
     private var crank: Map<String, Any?>? = null
+
+    /** Last cranking dips and pre-start voltages after a long park, oldest first (see [remember]). */
+    private var crankHistory = JSONArray()
+    private var parkHistory = JSONArray()
+
+    /** Last time the engine was seen running (saved once a minute): parking time at the next start. */
+    private var lastRunningTs = 0L
+    private var lastRunningSaved = 0L
 
     // baseline
     private var baseline: Map<String, DoubleArray>? = null // key -> [mean, sd]
@@ -54,6 +67,9 @@ object HealthMonitor {
         val p = context.applicationContext.getSharedPreferences("health", Context.MODE_PRIVATE)
         prefs = p
         try {
+            crankHistory = JSONArray(p.getString("crank_history", "[]"))
+            parkHistory = JSONArray(p.getString("park_history", "[]"))
+            lastRunningTs = p.getLong("last_running_ts", 0L)
             p.getString("crank", null)?.let { json ->
                 val o = JSONObject(json)
                 crank = mapOf(
@@ -152,6 +168,13 @@ object HealthMonitor {
             onEngineStarted(now, coolant)
         }
         wasRunning = running
+        if (running) {
+            lastRunningTs = now
+            if (now - lastRunningSaved > 60_000L) {
+                lastRunningSaved = now
+                prefs?.edit()?.putLong("last_running_ts", now)?.apply()
+            }
+        }
 
         // --- session: warm-up, max coolant, voltages
         if (running && runningSince == 0L) runningSince = now
@@ -254,7 +277,29 @@ object HealthMonitor {
         crank = result
         val o = JSONObject().put("v", min).put("ts", now)
         if (coolant != null) o.put("t", coolant)
-        prefs?.edit()?.putString("crank", o.toString())?.apply()
+        crankHistory = remember(crankHistory, JSONObject(o.toString()))
+        val e = prefs?.edit()?.putString("crank", o.toString())?.putString("crank_history", crankHistory.toString())
+
+        // Voltage just before the start after a long park = how well the battery held overnight
+        // (surface charge is gone after ~6 h; ACC load sags it ~0.1 V).
+        val parkedH = if (lastRunningTs == 0L) null else (now - lastRunningTs) / 3_600_000.0
+        if (parkedH != null && parkedH >= MIN_PARK_H) {
+            parkHistory = remember(parkHistory, JSONObject().put("v", before).put("h", parkedH).put("ts", now))
+            e?.putString("park_history", parkHistory.toString())
+        }
+        e?.apply()
+    }
+
+    /** Appends [o], keeps the last [HISTORY_MAX]. */
+    private fun remember(list: JSONArray, o: JSONObject): JSONArray {
+        list.put(o)
+        if (list.length() <= HISTORY_MAX) return list
+        return JSONArray().also { out -> for (i in list.length() - HISTORY_MAX until list.length()) out.put(list.get(i)) }
+    }
+
+    private fun toList(a: JSONArray): List<Map<String, Any?>> = (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        o.keys().asSequence().associateWith { k -> o.get(k) }
     }
 
     /** One sample per warm-idle minute; after [BASELINE_SAMPLES] the baseline is stored. */
@@ -321,6 +366,8 @@ object HealthMonitor {
             "chargingV" to chargingVoltage(),
             "restingV" to restingVoltage,
             "crank" to crank?.let { HashMap(it) },
+            "crankHistory" to toList(crankHistory),
+            "parkHistory" to toList(parkHistory),
             "baseline" to baseline?.mapValues { listOf(it.value[0], it.value[1]) },
             "baselineTs" to if (baselineTs == 0L) null else baselineTs,
             "baselineProgress" to baselineCollect?.size,

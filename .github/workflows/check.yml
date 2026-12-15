@@ -1,0 +1,50 @@
+name: Check
+
+# Every push / PR: flutter analyze + unit tests (fast, no APK). The APK stays manual (build-apk.yml).
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # The repo keeps only lib/ and test/: a minimal pubspec with the same packages as the APK build
+      - name: Project
+        run: |
+          mkdir app
+          cat > app/pubspec.yaml <<'YAML'
+          name: car_launcher
+          publish_to: none
+          environment:
+            sdk: ^3.5.0
+          dependencies:
+            flutter:
+              sdk: flutter
+            flutter_riverpod: any
+            geolocator: any
+            qr_flutter: any
+          dev_dependencies:
+            flutter_test:
+              sdk: flutter
+          flutter:
+            uses-material-design: true
+          YAML
+          cp -r car_launcher/lib app/lib
+          cp -r car_launcher/test app/test
+          cd app && flutter pub get
+
+      - name: Analyze
+        working-directory: app
+        run: flutter analyze --no-fatal-infos
+
+      - name: Unit tests
+        working-directory: app
+        run: flutter test

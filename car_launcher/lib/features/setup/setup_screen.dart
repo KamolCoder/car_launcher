@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../events/event_log_screen.dart';
 import '../home/sport/sport_home.dart';
+import '../../core/config.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
 import '../../core/theme.dart';
@@ -123,6 +124,14 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
       appBar: AppBar(
         toolbarHeight: 56,
         title: const Text('Настройки', style: TextStyle(fontSize: 22)),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 20),
+            child: Center(
+              child: Text(AppConfig.buildLabel, style: const TextStyle(fontSize: 14, color: AppColors.textSecondary)),
+            ),
+          ),
+        ],
       ),
       body: s == null
           ? const Center(child: CircularProgressIndicator())
