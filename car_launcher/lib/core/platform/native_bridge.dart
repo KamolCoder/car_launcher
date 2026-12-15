@@ -749,6 +749,12 @@ class CarSettings {
   /// Linked Telegram chat ("@user"), null = not linked.
   String? get tgName => m['tgName'] as String?;
 
+  /// Telegram messages waiting for the internet (JSON list, see TelegramApi.sendOrQueue).
+  String? get tgQueue => m['tgQueue'] as String?;
+
+  /// Last month ("YYYY-MM") whose Telegram report was sent.
+  String? get tgMonthly => m['tgMonthly'] as String?;
+
   // Parking battery guard (BatteryGuard.kt)
   bool get batEnabled => m['batEnabled'] as bool? ?? true;
 
@@ -763,6 +769,18 @@ class CarSettings {
 }
 
 /// Logbook calls (TripRecorder.kt via car_launcher/log).
+/// One entry of EventLog.kt: the same message within 10 min is merged ([count]).
+class EventEntry {
+  const EventEntry({required this.ts, required this.tag, required this.message, required this.count});
+
+  final DateTime ts;
+
+  /// obd, service, crash, battery, app, telegram
+  final String tag;
+  final String message;
+  final int count;
+}
+
 class LogApi {
   LogApi._();
 
@@ -789,6 +807,28 @@ class LogApi {
 
   static Future<void> deleteOilTopUp(DateTime ts) =>
       _ch.invokeMethod('deleteOilTopUp', {'ts': ts.millisecondsSinceEpoch});
+
+  /// EventLog.kt, newest first.
+  static Future<List<EventEntry>> events() async => [
+        for (final m in await _list('events'))
+          EventEntry(
+            ts: _ts(m['ts']),
+            tag: m['tag'] as String? ?? '',
+            message: m['msg'] as String? ?? '',
+            count: (m['count'] as num?)?.toInt() ?? 1,
+          ),
+      ];
+
+  static Future<void> clearEvents() => _ch.invokeMethod('clearEvents');
+
+  /// Errors on the Flutter side go to the same log (fire and forget).
+  static Future<void> logEvent(String tag, String message) async {
+    try {
+      await _ch.invokeMethod('logEvent', {'tag': tag, 'msg': message});
+    } catch (_) {
+      // Logging must never throw
+    }
+  }
 
   /// Collect a new personal warm-idle norm over the next 10 warm-idle minutes.
   static Future<void> baselineStart() => _ch.invokeMethod('baselineStart');

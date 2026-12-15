@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../events/event_log_screen.dart';
 import '../home/sport/sport_home.dart';
 import '../../core/platform/native_bridge.dart';
 import '../../core/providers.dart';
@@ -158,6 +159,17 @@ class _SetupScreenState extends ConsumerState<SetupScreen> with WidgetsBindingOb
                   const _VoiceTile(),
                   const _RadarTile(),
                   const _TelegramTile(),
+                  _SettingsTile(
+                    icon: const Icon(Icons.receipt_long_rounded, color: AppColors.accent, size: 26),
+                    title: 'Журнал событий',
+                    subtitle: 'Обрывы OBD, перезапуски сервиса, сбои, тревоги АКБ — что реально ломается',
+                    trailing: _TileButton(
+                      'Открыть',
+                      () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const EventLogScreen()),
+                      ),
+                    ),
+                  ),
                   const _AndroidHints(),
                 ];
                 return ListView(
