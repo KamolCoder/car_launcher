@@ -15,7 +15,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
-import kotlin.math.abs
 
 /**
  * ELM327 (Bluetooth Classic SPP) client.
@@ -42,11 +41,12 @@ object ObdManager {
     private const val MAX_BACKOFF_MS = 30_000L
     private const val MAX_TIMEOUTS_IN_ROW = 3
 
-    /** ECU silent (ACC): battery voltage period, and how long before asking the ECU again. */
-    private const val VOLTAGE_ONLY_STEP_MS = 2_000L
-    private const val VOLTAGE_ONLY_RETRY_MS = 30_000L
+    /** Voltage-only mode: ATRV period and how often to check whether the ECU woke up (key turned to ON). */
+    private const val VOLTAGE_ONLY_INTERVAL_MS = 2_000L
+    private const val ECU_PROBE_MS = 60_000L
 
-    enum class Status { IDLE, NO_PERMISSION, NO_DEVICE, CONNECTING, INITIALIZING, CONNECTED, ERROR }
+    /** VOLTAGE_ONLY: the ECU is silent (key in ACC), only the adapter's battery voltage (ATRV) is read. */
+    enum class Status { IDLE, NO_PERMISSION, NO_DEVICE, CONNECTING, INITIALIZING, CONNECTED, VOLTAGE_ONLY, ERROR }
 
     private class Pid(val pid: Int, val key: String, val fast: Boolean, val decode: (IntArray) -> Double?)
 
@@ -79,7 +79,9 @@ object ObdManager {
     private val FREEZE_PIDS = listOf(0x0C, 0x0D, 0x05, 0x04, 0x0B, 0x06, 0x07, 0x11, 0x0F, 0x0E, 0x03)
 
     private const val MAX_SPEED_KMH = 250.0
-    private const val MAX_SPEED_CHANGE_KMH_S = 15.0
+    private const val MAX_ACCEL_KMH_S = 15.0
+    private const val MAX_BRAKE_KMH_S = 40.0
+    private const val SPEED_RESET_GAP_MS = 5_000L
 
     /** ECU did not answer at all (wrong protocol / ignition off). */
     private class EcuException(message: String) : IOException(message)
@@ -288,6 +290,7 @@ object ObdManager {
             } catch (e: Exception) {
                 if (!isActive(gen)) break
                 Log.w(TAG, "OBD session failed", e)
+                EventLog.add("obd", e.message ?: e.javaClass.simpleName)
                 synchronized(this) {
                     clearSession()
                     setStatus(Status.ERROR, e.message ?: e.javaClass.simpleName)
@@ -325,19 +328,13 @@ object ObdManager {
         for (cmd in listOf("ATE0", "ATL0", "ATS0", "ATH0", "ATAT1")) elm.send(cmd)
 
         val savedProtocol = prefs.getString(KEY_PROTOCOL, null)
-        elm.send("ATSP${savedProtocol ?: "0"}")
-        var supported = scanOrEmpty(elm)
-        if (supported.isEmpty() && savedProtocol != null) {
-            elm.send("ATSP0")
-            supported = scanOrEmpty(elm)
-        }
-        // Key in ACC (music with the engine off): the ECU is asleep, but the adapter still measures
-        // the battery. Watch it for BatteryGuard and retry the ECU now and then.
-        while (supported.isEmpty()) {
-            watchVoltage(gen, elm)
-            if (!isActive(gen)) return
-            supported = scanOrEmpty(elm)
-        }
+        var supported = tryScan(elm, savedProtocol ?: "0")
+        if (supported.isEmpty() && savedProtocol != null) supported = tryScan(elm, "0")
+        // Key in ACC / engine off with the head unit on: the ECU sleeps, but the adapter still measures the
+        // battery on OBD pin 16 -> keep watching the voltage (BatteryGuard) until the ECU answers.
+        if (supported.isEmpty()) supported = voltageOnly(gen, elm)
+        if (!isActive(gen)) return
+        if (supported.isEmpty()) throw EcuException("ЭБУ не ответил на 0100. Зажигание включено?")
 
         // "A6" = auto-detected protocol 6 -> remember "6", next time ATSP6 directly
         val number = lines(elm.send("ATDPN")).firstOrNull().orEmpty().removePrefix("A").take(1)
@@ -453,37 +450,40 @@ object ObdManager {
     }
 
     /**
-     * Drops implausible OBD speed readings (a garbled reply or a stale frame showed e.g. 103 km/h at a standstill).
-     *  - above 250 km/h: always rejected;
-     *  - change vs the last accepted value above 15 km/h per second + 5 km/h margin
-     *    (a Spark does 0-100 in ~13 s ≈ 8 km/h/s; hard braking ≈ 30 km/h/s is covered by the confirmation):
-     *    held back until the next reading confirms it (within 10 km/h);
-     *  - first reading of a session above 10 km/h also needs a confirmation.
+     * Removes speed spikes (a garbled reply or a stale frame showed e.g. 103 km/h at 60 km/h):
+     *  1. above 250 km/h: rejected;
+     *  2. median of the last 3 readings: a single wrong reading never reaches the screen,
+     *     a real change shows one reading later (~0.2 s);
+     *  3. rate clamp: the shown value moves at most +[MAX_ACCEL_KMH_S] / -[MAX_BRAKE_KMH_S] per second
+     *     (hard acceleration ~10 km/h/s, emergency braking ~1 g = 35 km/h/s), so even two equal
+     *     wrong readings in a row are only a small step, not a jump.
+     * A gap over [SPEED_RESET_GAP_MS] (engine stopped, reconnect) starts over without the clamp.
      * Not thread-safe: one instance per poll loop.
      */
     private class SpeedGuard {
-        private var last: Double? = null
-        private var lastTs = 0L
-        private var pending: Double? = null
+        private val recent = ArrayDeque<Double>()
+        private var shown: Double? = null
+        private var shownTs = 0L
 
         fun accept(v: Double, now: Long): Double? {
             if (v < 0 || v > MAX_SPEED_KMH) return null
-            val prev = last
-            val plausible = if (prev == null) {
-                v <= 10
+            if (now - shownTs > SPEED_RESET_GAP_MS) {
+                recent.clear()
+                shown = null
+            }
+            recent.addLast(v)
+            while (recent.size > 3) recent.removeFirst()
+            val median = recent.sorted()[recent.size / 2]
+            val prev = shown
+            val out = if (prev == null) {
+                median
             } else {
-                val dt = (now - lastTs).coerceAtLeast(100L) / 1000.0
-                abs(v - prev) <= MAX_SPEED_CHANGE_KMH_S * dt + 5
+                val dt = (now - shownTs).coerceIn(50L, 2_000L) / 1000.0
+                median.coerceIn(prev - MAX_BRAKE_KMH_S * dt, prev + MAX_ACCEL_KMH_S * dt)
             }
-            val p = pending
-            if (plausible || (p != null && abs(v - p) <= 10)) {
-                last = v
-                lastTs = now
-                pending = null
-                return v
-            }
-            pending = v
-            return null
+            shown = out
+            shownTs = now
+            return out
         }
     }
 
@@ -562,45 +562,6 @@ object ObdManager {
             base += 0x20
         }
         return result
-    }
-
-    /** Supported PIDs, empty when the ECU does not answer (asleep in ACC, wrong protocol). */
-    private fun scanOrEmpty(elm: Elm): List<Int> = try {
-        scanSupported(elm)
-    } catch (e: EcuException) {
-        emptyList()
-    } catch (e: ElmTimeout) {
-        emptyList()
-    }
-
-    /**
-     * ECU silent: only ATRV every [VOLTAGE_ONLY_STEP_MS] for [VOLTAGE_ONLY_RETRY_MS], then the caller
-     * asks the ECU again. Status stays ERROR (no live engine data), values hold just the voltage.
-     */
-    private fun watchVoltage(gen: Int, elm: Elm) {
-        synchronized(this) {
-            values.clear()
-            setStatus(Status.ERROR, "ЭБУ не отвечает (зажигание в ACC?). Слежу за напряжением АКБ")
-        }
-        publish()
-        val until = System.currentTimeMillis() + VOLTAGE_ONLY_RETRY_MS
-        var timeoutsInRow = 0
-        while (isActive(gen) && System.currentTimeMillis() < until) {
-            try {
-                readVoltage(elm)?.let { volt ->
-                    val current = synchronized(this) {
-                        values["voltage"] = volt
-                        HashMap(values)
-                    }
-                    BatteryGuard.onSample(current)
-                    publish()
-                }
-                timeoutsInRow = 0
-            } catch (e: ElmTimeout) {
-                if (++timeoutsInRow >= MAX_TIMEOUTS_IN_ROW) throw e
-            }
-            Thread.sleep(VOLTAGE_ONLY_STEP_MS)
-        }
     }
 
     /** Returns data bytes after "41 PID", or null for NO DATA / unsupported. */
